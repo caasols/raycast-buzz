@@ -455,4 +455,66 @@ describe("Send Message", () => {
 
     await waitFor(() => expect(screen.getByTestId("empty-view")).toHaveAttribute("data-title", "Nothing to write to"));
   });
+
+  function sectionSubtitle(title: string) {
+    return screen.getAllByTestId("list-section").find((s) => s.dataset.title === title)?.dataset.subtitle;
+  }
+
+  it("flags each incomplete section with its own subtitle and toast", async () => {
+    mocks.getClient.mockReturnValue(
+      fakeClient({
+        listChannels: vi.fn(async () => listing(CHANNELS, false)),
+        listDirectMessages: vi.fn(async () => listing(DMS, false)),
+      }),
+    );
+    render(<Command />);
+    await loaded();
+
+    expect(sectionSubtitle("Channels")).toBe("May be incomplete");
+    expect(sectionSubtitle("Direct Messages")).toBe("May be incomplete");
+    expect(showToast).toHaveBeenCalledWith(expect.objectContaining({ title: "Channel list may be incomplete" }));
+    expect(showToast).toHaveBeenCalledWith(expect.objectContaining({ title: "Conversation list may be incomplete" }));
+  });
+
+  it("flags only the section that is incomplete", async () => {
+    mocks.getClient.mockReturnValue(fakeClient({ listDirectMessages: vi.fn(async () => listing(DMS, false)) }));
+    render(<Command />);
+    await loaded();
+
+    expect(sectionSubtitle("Channels")).toBeUndefined();
+    expect(sectionSubtitle("Direct Messages")).toBe("May be incomplete");
+    expect(showToast).toHaveBeenCalledTimes(1);
+  });
+
+  it("does not add an incomplete warning on top of a failed conversation fetch", async () => {
+    mocks.getClient.mockReturnValue(
+      fakeClient({
+        listDirectMessages: vi.fn(async () => {
+          throw new Error("Relay rejected the request: not allowed");
+        }),
+      }),
+    );
+    render(<Command />);
+    await loaded();
+
+    expect(showToast).toHaveBeenCalledTimes(1);
+    expect(showToast).toHaveBeenCalledWith(expect.objectContaining({ title: "Could not load conversations" }));
+    expect(sectionSubtitle("Direct Messages")).toBeUndefined();
+  });
+
+  it("does not claim the relay is bare when an empty list is incomplete", async () => {
+    mocks.getClient.mockReturnValue(
+      fakeClient({
+        listChannels: vi.fn(async () => listing([], false)),
+        listDirectMessages: vi.fn(async () => listing([])),
+      }),
+    );
+    render(<Command />);
+    await waitFor(() =>
+      expect(screen.getByTestId("empty-view")).toHaveAttribute(
+        "data-description",
+        "Nothing found or matched in the records this extension could page through. The relay has more, so the list may be incomplete.",
+      ),
+    );
+  });
 });

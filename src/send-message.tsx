@@ -6,7 +6,8 @@ import { searchPeople } from "./lib/directory";
 import { errorMessage } from "./lib/errors";
 import { ErrorView } from "./components/error-view";
 import { ComposeMessage } from "./components/compose-message";
-import type { DirectMessage, Person } from "./lib/types";
+import { INCOMPLETE_EMPTY_DESCRIPTION, INCOMPLETE_SUBTITLE, incompleteToast } from "./lib/incomplete";
+import type { DirectMessage, Listing, Person } from "./lib/types";
 
 export default function Command() {
   const [query, setQuery] = useState("");
@@ -26,20 +27,27 @@ export default function Command() {
     // a DM query failed, so that one degrades to an empty section plus a toast.
     // Set Status draws the same line around its own status fetch.
     const [channels, conversations] = await Promise.all([
-      client.listChannels().then((listing) => listing.items),
-      client
-        .listDirectMessages()
-        .then((listing) => listing.items)
-        .catch(async (e: unknown) => {
-          await showToast({
-            style: Toast.Style.Failure,
-            title: "Could not load conversations",
-            message: errorMessage(e),
-          });
-          return [] as DirectMessage[];
-        }),
+      client.listChannels(),
+      client.listDirectMessages().catch(async (e: unknown): Promise<Listing<DirectMessage>> => {
+        await showToast({
+          style: Toast.Style.Failure,
+          title: "Could not load conversations",
+          message: errorMessage(e),
+        });
+        // Not a partial list but no list at all, and the toast above already
+        // says so; flagging it incomplete too would stack a second warning.
+        return { items: [], complete: true };
+      }),
     ]);
-    return { client, channels, conversations };
+    if (!channels.complete) await showToast(incompleteToast("Channel"));
+    if (!conversations.complete) await showToast(incompleteToast("Conversation"));
+    return {
+      client,
+      channels: channels.items,
+      conversations: conversations.items,
+      channelsComplete: channels.complete,
+      conversationsComplete: conversations.complete,
+    };
   });
 
   const hasQuery = query.trim() !== "";
@@ -88,11 +96,18 @@ export default function Command() {
       {hasQuery ? (
         <List.EmptyView title="No matches" description="No channel, conversation or person matches this search" />
       ) : (
-        <List.EmptyView title="Nothing to write to" description="No channels or conversations on this relay" />
+        <List.EmptyView
+          title="Nothing to write to"
+          description={
+            data && !(data.channelsComplete && data.conversationsComplete)
+              ? INCOMPLETE_EMPTY_DESCRIPTION
+              : "No channels or conversations on this relay"
+          }
+        />
       )}
 
       {data && (
-        <List.Section title="Channels">
+        <List.Section title="Channels" subtitle={data.channelsComplete ? undefined : INCOMPLETE_SUBTITLE}>
           {data.channels.map((channel) => (
             <List.Item
               key={channel.id}
@@ -121,7 +136,7 @@ export default function Command() {
       )}
 
       {data && (
-        <List.Section title="Direct Messages">
+        <List.Section title="Direct Messages" subtitle={data.conversationsComplete ? undefined : INCOMPLETE_SUBTITLE}>
           {data.conversations.map((conversation) => (
             <List.Item
               key={conversation.channelId}
