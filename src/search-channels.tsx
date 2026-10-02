@@ -8,7 +8,7 @@ import { buildChannelLink } from "./lib/buzz-link";
 export default function Command() {
   const { isLoading, data, error } = usePromise(async () => {
     const client = getClient();
-    const channels = await client.listChannels();
+    const channels = (await client.listChannels()).items;
     return { client, channels };
   });
 

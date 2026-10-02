@@ -38,10 +38,15 @@ const DMS: DirectMessage[] = [{ channelId: "dm-1", participants: ["aa".repeat(32
 
 const PEOPLE: Person[] = [{ pubkey: "bb".repeat(32), name: "Bo" }];
 
+/** A complete listing, the shape listChannels and listDirectMessages resolve to. */
+function listing<T>(items: T[], complete = true) {
+  return { items, complete };
+}
+
 function fakeClient(overrides: Record<string, unknown> = {}) {
   return {
-    listChannels: vi.fn(async () => CHANNELS),
-    listDirectMessages: vi.fn(async () => DMS),
+    listChannels: vi.fn(async () => listing(CHANNELS)),
+    listDirectMessages: vi.fn(async () => listing(DMS)),
     openDirectMessage: vi.fn(async () => "opened-chan"),
     sendMessage: vi.fn(async () => undefined),
     ...overrides,
@@ -91,7 +96,7 @@ describe("Send Message", () => {
   });
 
   it("labels a nameless channel with its id", async () => {
-    mocks.getClient.mockReturnValue(fakeClient({ listChannels: vi.fn(async () => [{ id: "chan-9", name: "" }]) }));
+    mocks.getClient.mockReturnValue(fakeClient({ listChannels: vi.fn(async () => listing([{ id: "chan-9", name: "" }])) }));
     render(<Command />);
     await waitFor(() => expect(rowTitled("chan-9")).toBeTruthy());
   });
@@ -411,7 +416,7 @@ describe("Send Message", () => {
 
   it("shows an empty state when there is nothing to write to", async () => {
     mocks.getClient.mockReturnValue(
-      fakeClient({ listChannels: vi.fn(async () => []), listDirectMessages: vi.fn(async () => []) }),
+      fakeClient({ listChannels: vi.fn(async () => listing([])), listDirectMessages: vi.fn(async () => listing([])) }),
     );
     render(<Command />);
     await waitFor(() => expect(screen.getByTestId("empty-view")).toHaveAttribute("data-title", "Nothing to write to"));
@@ -425,7 +430,7 @@ describe("Send Message", () => {
     // The relay loaded fine; the query simply matched nothing. Telling the user
     // there is nothing on the relay would be a different, wrong diagnosis.
     mocks.getClient.mockReturnValue(
-      fakeClient({ listChannels: vi.fn(async () => []), listDirectMessages: vi.fn(async () => []) }),
+      fakeClient({ listChannels: vi.fn(async () => listing([])), listDirectMessages: vi.fn(async () => listing([])) }),
     );
     render(<Command />);
     await waitFor(() => expect(screen.getByTestId("empty-view")).toHaveAttribute("data-title", "Nothing to write to"));
@@ -438,7 +443,7 @@ describe("Send Message", () => {
 
   it("goes back to the relay-is-empty copy when the query is cleared", async () => {
     mocks.getClient.mockReturnValue(
-      fakeClient({ listChannels: vi.fn(async () => []), listDirectMessages: vi.fn(async () => []) }),
+      fakeClient({ listChannels: vi.fn(async () => listing([])), listDirectMessages: vi.fn(async () => listing([])) }),
     );
     render(<Command />);
     search("nothing matches this");

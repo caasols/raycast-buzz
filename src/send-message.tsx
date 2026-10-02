@@ -26,15 +26,18 @@ export default function Command() {
     // a DM query failed, so that one degrades to an empty section plus a toast.
     // Set Status draws the same line around its own status fetch.
     const [channels, conversations] = await Promise.all([
-      client.listChannels(),
-      client.listDirectMessages().catch(async (e: unknown) => {
-        await showToast({
-          style: Toast.Style.Failure,
-          title: "Could not load conversations",
-          message: errorMessage(e),
-        });
-        return [] as DirectMessage[];
-      }),
+      client.listChannels().then((listing) => listing.items),
+      client
+        .listDirectMessages()
+        .then((listing) => listing.items)
+        .catch(async (e: unknown) => {
+          await showToast({
+            style: Toast.Style.Failure,
+            title: "Could not load conversations",
+            message: errorMessage(e),
+          });
+          return [] as DirectMessage[];
+        }),
     ]);
     return { client, channels, conversations };
   });
