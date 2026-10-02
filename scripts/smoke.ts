@@ -99,12 +99,14 @@ async function main() {
       }
       console.log("PASS: opening the same DM twice is idempotent");
 
-      const { items: conversations } = await client.listDirectMessages();
+      const { items: conversations, complete: conversationsComplete } = await client.listDirectMessages();
       if (!conversations.some((c) => c.channelId === channelId)) {
         console.log(`FAIL: listDirectMessages did not include the just-opened ${channelId}`);
         process.exit(1);
       }
-      console.log(`PASS: listDirectMessages includes it, ${conversations.length} conversation(s) total`);
+      console.log(
+        `PASS: listDirectMessages includes it, ${conversations.length} conversation(s) total${conversationsComplete ? "" : " (list may be incomplete)"}`,
+      );
     } else {
       console.log("Skipping the DM check: set BUZZ_SMOKE_DM_PUBKEY to run it");
     }

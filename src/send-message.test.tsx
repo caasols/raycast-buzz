@@ -517,4 +517,42 @@ describe("Send Message", () => {
       ),
     );
   });
+  it("says the list may be incomplete when a search matches nothing in an incomplete list", async () => {
+    mocks.getClient.mockReturnValue(
+      fakeClient({
+        listChannels: vi.fn(async () => listing([], false)),
+        listDirectMessages: vi.fn(async () => listing([])),
+      }),
+    );
+    render(<Command />);
+    await waitFor(() => expect(screen.getByTestId("empty-view")).toHaveAttribute("data-title", "Nothing to write to"));
+    search("zzz");
+
+    await waitFor(() => expect(screen.getByTestId("empty-view")).toHaveAttribute("data-title", "No matches"));
+    expect(screen.getByTestId("empty-view")).toHaveAttribute(
+      "data-description",
+      "Nothing found or matched in the records this extension could page through. The relay has more, so the list may be incomplete.",
+    );
+  });
+
+  it("keeps the conversation failure toast when the channel list is also incomplete", async () => {
+    mocks.getClient.mockReturnValue(
+      fakeClient({
+        listChannels: vi.fn(async () => listing(CHANNELS, false)),
+        listDirectMessages: vi.fn(async () => {
+          throw new Error("Relay rejected the request: not allowed");
+        }),
+      }),
+    );
+    render(<Command />);
+    await loaded();
+
+    expect(showToast).toHaveBeenCalledTimes(1);
+    expect(showToast).toHaveBeenCalledWith({
+      style: Toast.Style.Failure,
+      title: "Could not load conversations",
+      message: "Relay rejected the request: not allowed",
+    });
+    expect(sectionSubtitle("Channels")).toBe("May be incomplete");
+  });
 });
