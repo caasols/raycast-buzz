@@ -316,18 +316,14 @@ describe("BuzzClient paging over the shared kind:39000 space", () => {
    * filter parser drops the unknown field.
    */
   function keysetRelay(client: BuzzClient, events: NostrEvent[], { honoursBeforeId = true } = {}) {
-    const ordered = [...events].sort(
-      (a, b) => b.created_at - a.created_at || (a.id < b.id ? -1 : a.id > b.id ? 1 : 0),
-    );
+    const ordered = [...events].sort((a, b) => b.created_at - a.created_at || (a.id < b.id ? -1 : a.id > b.id ? 1 : 0));
     return vi.spyOn(client, "query").mockImplementation(async ([filter]) =>
       ordered
         .filter((e) => filter.kinds === undefined || filter.kinds.includes(e.kind))
         .filter((e) =>
           Object.entries(filter)
             .filter(([key]) => key.startsWith("#"))
-            .every(([key, values]) =>
-              e.tags.some((t) => t[0] === key.slice(1) && (values as string[]).includes(t[1])),
-            ),
+            .every(([key, values]) => e.tags.some((t) => t[0] === key.slice(1) && (values as string[]).includes(t[1]))),
         )
         .filter((e) => {
           if (filter.until === undefined) return true;
@@ -353,11 +349,23 @@ describe("BuzzClient paging over the shared kind:39000 space", () => {
       ev({
         id: `dm${String(i).padStart(5, "0")}`,
         kind: 39000,
-        created_at: 20000 - i,
-        tags: [["d", `dm-${i}`], ["t", "dm"], ["p", "aa".repeat(32)]],
+        created_at: 20000 - Math.floor(i / 1000),
+        tags: [
+          ["d", `dm-${i}`],
+          ["t", "dm"],
+          ["p", "aa".repeat(32)],
+        ],
       }),
     );
-    const channel = ev({ id: "old", kind: 39000, created_at: 1, tags: [["d", "chan-old"], ["name", "general"]] });
+    const channel = ev({
+      id: "old",
+      kind: 39000,
+      created_at: 1,
+      tags: [
+        ["d", "chan-old"],
+        ["name", "general"],
+      ],
+    });
     const client = new BuzzClient("https://relay.test", SK);
     keysetRelay(client, [...dms, channel]);
 

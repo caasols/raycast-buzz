@@ -52,7 +52,9 @@ describe("Search Channels", () => {
   });
 
   it("falls back to the channel id when a channel has no name", async () => {
-    mocks.getClient.mockReturnValue(fakeClient({ listChannels: vi.fn(async () => listing([{ id: "uuid-3", name: "" }])) }));
+    mocks.getClient.mockReturnValue(
+      fakeClient({ listChannels: vi.fn(async () => listing([{ id: "uuid-3", name: "" }])) }),
+    );
     render(<Command />);
     const rendered = await items();
     expect(rendered[0]).toHaveAttribute("data-title", "uuid-3");

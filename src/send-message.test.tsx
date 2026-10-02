@@ -96,7 +96,9 @@ describe("Send Message", () => {
   });
 
   it("labels a nameless channel with its id", async () => {
-    mocks.getClient.mockReturnValue(fakeClient({ listChannels: vi.fn(async () => listing([{ id: "chan-9", name: "" }])) }));
+    mocks.getClient.mockReturnValue(
+      fakeClient({ listChannels: vi.fn(async () => listing([{ id: "chan-9", name: "" }])) }),
+    );
     render(<Command />);
     await waitFor(() => expect(rowTitled("chan-9")).toBeTruthy());
   });
