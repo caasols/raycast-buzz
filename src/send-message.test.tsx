@@ -488,7 +488,12 @@ describe("Send Message", () => {
     search("nothing matches this");
 
     await waitFor(() => expect(screen.getByTestId("empty-view")).toHaveAttribute("data-title", "No matches"));
-    expect(screen.getByTestId("empty-view").getAttribute("data-description")).toMatch(/match/i);
+    // Exact, not a /match/ regex: the incomplete-list copy contains "matched"
+    // too, so a regex would not notice a complete list being called partial.
+    expect(screen.getByTestId("empty-view")).toHaveAttribute(
+      "data-description",
+      "No channel, conversation or person matches this search",
+    );
   });
 
   it("goes back to the relay-is-empty copy when the query is cleared", async () => {
@@ -522,6 +527,17 @@ describe("Send Message", () => {
     expect(sectionSubtitle("Direct Messages")).toBe("May be incomplete");
     expect(showToast).toHaveBeenCalledWith(expect.objectContaining({ title: "Channel list may be incomplete" }));
     expect(showToast).toHaveBeenCalledWith(expect.objectContaining({ title: "Conversation list may be incomplete" }));
+  });
+
+  it("warns about the channel list alone when only channels are incomplete", async () => {
+    mocks.getClient.mockReturnValue(fakeClient({ listChannels: vi.fn(async () => listing(CHANNELS, false)) }));
+    render(<Command />);
+    await loaded();
+
+    expect(sectionSubtitle("Channels")).toBe("May be incomplete");
+    expect(sectionSubtitle("Direct Messages")).toBeUndefined();
+    expect(showToast).toHaveBeenCalledTimes(1);
+    expect(showToast).toHaveBeenCalledWith(expect.objectContaining({ title: "Channel list may be incomplete" }));
   });
 
   it("flags only the section that is incomplete", async () => {
