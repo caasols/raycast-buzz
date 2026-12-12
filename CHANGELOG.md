@@ -3,7 +3,7 @@
 ## [Widgets, Unread, Mentions and Buzz 1.x Compatibility] - {PR_MERGE_DATE}
 
 - Four widgets for Root Search: Unread Messages, Recent Mentions, Recent Direct Messages, and Channel
-  Feed, which follows a channel you choose. Press one to open it in Buzz. Add them with Raycast's
+  Feed, which follows a channel you choose. Click a row to open it in Buzz. Add them with Raycast's
   Manage Widgets command.
 - New command, Browse Unread Messages: the channels and conversations with unread messages, with how many there are
   and how many mention you. It goes by what you have read in Buzz, on any device, and changes none
