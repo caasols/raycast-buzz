@@ -93,7 +93,7 @@
     "@testing-library/react": "^16.3.2",
     "@types/node": "26.6.5",
     "@types/react": "19.3.0",
-    "@vitest/coverage-v8": "^4.1.11",
+    "@vitest/coverage-v8": "^4.1.12",
     "eslint": "^10.5.0",
     "jsdom": "^25.0.1",
     "prettier": "^3.8.5",
@@ -101,7 +101,7 @@
     "react-dom": "^19.3.1",
     "tsx": "^4.23.1",
     "typescript": "^6.0.3",
-    "vitest": "^4.1.11"
+    "vitest": "^4.1.12"
   },
   "scripts": {
     "build": "ray build",
