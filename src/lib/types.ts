@@ -45,6 +45,12 @@ export interface Channel {
   about?: string;
 }
 
+/** The place in a relay's answer the next page starts after. */
+export interface PageCursor {
+  until: number;
+  before_id: string;
+}
+
 export interface Message {
   id: string;
   author: string;
@@ -102,6 +108,14 @@ export interface Listing<T> {
 }
 
 /** A channel or conversation with something unread in it. */
+export interface MessagePage {
+  messages: Message[];
+  /** How many events the messages were drawn from; see `BuzzClient.getMessages`. */
+  fetchedCount: number;
+  /** Where older messages start. Absent when there are none, or the relay cannot page. */
+  older?: PageCursor;
+}
+
 export interface UnreadChannel {
   channel: Channel;
   isDm: boolean;

@@ -912,6 +912,53 @@ describe("BuzzClient.getMessages from a relay that pages by conversation", () =>
     ]);
   });
 
+  const CURSOR = { created_at: 10, id: "c".repeat(64) };
+
+  function boundedClient(content: string) {
+    const client = new BuzzClient("https://relay.test", SK);
+    const bounds = ev({ id: "bounds", kind: 39006, tags: [["h", "chan"]], content });
+    const qSpy = vi
+      .spyOn(client, "query")
+      .mockImplementation(async ([filter]) => (filter.kinds?.includes(0) ? [] : [root("m1"), bounds]));
+    return { client, qSpy };
+  }
+
+  it("says where older conversations start when the relay has more", async () => {
+    const { client } = boundedClient(JSON.stringify({ has_more: true, next_cursor: CURSOR }));
+    expect((await client.getMessages("chan")).older).toEqual({ until: 10, before_id: "c".repeat(64) });
+  });
+
+  it("asks for the conversations after that point", async () => {
+    const { client, qSpy } = boundedClient('{"has_more":false,"next_cursor":null}');
+    const older = { until: 10, before_id: "c".repeat(64) };
+    expect((await client.getMessages("chan", 50, older)).older).toBeUndefined();
+    expect(qSpy.mock.calls[0][0][0]).toMatchObject({ "#h": ["chan"], top_level: true, limit: 50, ...older });
+  });
+
+  it("fails rather than list the latest conversations again when a later page is no window", async () => {
+    const client = new BuzzClient("https://relay.test", SK);
+    const qSpy = vi.spyOn(client, "query").mockResolvedValue([root("m1")]);
+    await expect(client.getMessages("chan", 50, { until: 10, before_id: "c".repeat(64) })).rejects.toThrow(
+      "Relay returned an unexpected response to a query",
+    );
+    expect(qSpy).toHaveBeenCalledTimes(1);
+  });
+
+  it.each([
+    ["is the last page", JSON.stringify({ has_more: false, next_cursor: null })],
+    ["is the last page but names a point", JSON.stringify({ has_more: false, next_cursor: CURSOR })],
+    ["names no point to go on from", JSON.stringify({ has_more: true, next_cursor: null })],
+    ["names half a point", JSON.stringify({ has_more: true, next_cursor: { created_at: 10 } })],
+    ["names the other half", JSON.stringify({ has_more: true, next_cursor: { id: "c".repeat(64) } })],
+    ["cannot be read", "not json"],
+    ["is empty", "null"],
+  ])("stops there when the relay's end of page %s", async (_case, content) => {
+    const { client } = boundedClient(content);
+    const page = await client.getMessages("chan");
+    expect(page.messages).toHaveLength(1);
+    expect(page.older).toBeUndefined();
+  });
+
   it("asks for no more conversations than the relay's window holds", async () => {
     const { client, qSpy } = windowClient([]);
     await client.getMessages("chan", 400);
@@ -2290,7 +2337,10 @@ describe("BuzzClient.listUnread", () => {
   type Query = Record<string, unknown> & Filter;
 
   /** A relay holding these events that applies the filters it is sent, as Buzz's does. */
-  function relay(events: NostrEvent[], answer: { snapshot?: unknown; fail?: (filter: Query) => boolean } = {}) {
+  function relay(
+    events: NostrEvent[],
+    answer: { snapshot?: unknown; fail?: (filter: Query) => boolean; info?: () => Response } = {},
+  ) {
     const queries: Query[][] = [];
     const matches = (event: NostrEvent, filter: Query) =>
       filter.kinds!.includes(event.kind) &&
@@ -2307,7 +2357,11 @@ describe("BuzzClient.listUnread", () => {
       );
     vi.stubGlobal(
       "fetch",
-      vi.fn(async (_url: string, init: RequestInit) => {
+      vi.fn(async (url: string, init: RequestInit) => {
+        if (url === "https://relay.test/") {
+          expect(init.headers).toEqual({ Accept: "application/nostr+json" });
+          return answer.info?.() ?? new Response(JSON.stringify({ name: "Buzz Relay" }), { status: 200 });
+        }
         const filters = JSON.parse(init.body as string) as Query[];
         queries.push(filters);
         if (filters.some((filter) => answer.fail?.(filter))) return new Response("", { status: 503 });
@@ -2577,6 +2631,47 @@ describe("BuzzClient.listUnread", () => {
     expect(err.message).toBe(
       "This relay cannot say what you have already read, so there is nothing to count from. It may need a newer version of Buzz.",
     );
+  });
+
+  it("does not count on a relay where Buzz keeps what was read somewhere else", async () => {
+    // With the newer API on, Buzz stops updating the records this reads, so the
+    // numbers would go on looking right while being wrong.
+    const { client } = relay([...channel("chan", "General"), message("chan")], {
+      info: () => new Response(JSON.stringify({ buzz_v1: { version: 2 } }), { status: 200 }),
+    });
+    const err = await rejection(client.listUnread());
+    expect(err).toBeInstanceOf(RelayError);
+    expect(err.message).toBe(
+      "Your workspace now stores what you have read in a new way that this extension cannot read yet, so any count would be wrong. Check your unread messages in Buzz.",
+    );
+  });
+
+  it.each([
+    ["has no description", () => new Response("not found", { status: 404 })],
+    ["answers with a web page", () => new Response("<!doctype html>", { status: 200 })],
+    ["answers with nothing useful", () => new Response("null", { status: 200 })],
+    ["says the newer API is off", () => new Response('{"buzz_v1":null}', { status: 200 })],
+  ])("still counts when the relay %s", async (_case, info) => {
+    const { client } = relay([...channel("chan", "General"), message("chan")], { info });
+    expect((await client.listUnread()).items).toHaveLength(1);
+  });
+
+  it("reports a relay that cannot describe itself right now instead of risking a wrong count", async () => {
+    const { client } = relay([...channel("chan", "General"), message("chan")], {
+      info: () => new Response("", { status: 500 }),
+    });
+    const err = await rejection(client.listUnread());
+    expect(err).toMatchObject({ name: "RelayError", status: 500 });
+    expect(err.message).toBe("Relay rejected the request (status 500)");
+  });
+
+  it("says the relay is out of reach when its description cannot be fetched", async () => {
+    const { client } = relay([...channel("chan", "General"), message("chan")], {
+      info: () => {
+        throw new TypeError("fetch failed");
+      },
+    });
+    await expect(client.listUnread()).rejects.toThrow("Cannot reach relay at https://relay.test");
   });
 
   it.each([

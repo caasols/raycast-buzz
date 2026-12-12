@@ -8,10 +8,21 @@ const HEX_64 = /^[0-9a-f]{64}$/i;
 
 /**
  * Parse a Buzz/Nostr secret key from either an nsec1 bech32 string or a
- * 64-character hex string. Throws on any other input. The thrown error never
- * echoes the provided key material.
+ * 64-character hex string. Throws on any other input, and on a key no account
+ * can have: a few values have the right form but are no point on the curve. The
+ * thrown error never echoes the provided key material.
  */
 export function parseSecretKey(input: string): Uint8Array {
+  const key = decodeSecretKey(input);
+  try {
+    getPublicKey(key);
+  } catch {
+    throw new Error("This private key is not valid. Check that you copied all of it.");
+  }
+  return key;
+}
+
+function decodeSecretKey(input: string): Uint8Array {
   // Stryker disable next-line StringLiteral: any non-key fallback string fails
   // both branches below with the same error as "", so the mutant is equivalent.
   const trimmed = (input ?? "").trim();

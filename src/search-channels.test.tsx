@@ -136,7 +136,7 @@ describe("Search Channels", () => {
     const show = screen.getAllByTestId("action").find((b) => b.dataset.title === "Show Messages");
     expect(show).toBeDefined();
     fireEvent.click(show!);
-    await waitFor(() => expect(client.getMessages).toHaveBeenCalledWith("uuid-1"));
+    await waitFor(() => expect(client.getMessages).toHaveBeenCalledWith("uuid-1", 50, undefined));
   });
 
   it("does not offer Copy Link for a channel", async () => {

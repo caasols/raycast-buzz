@@ -70,7 +70,7 @@ Archived channels and direct messages are included. Replies that don't tag you a
 
 ![Search Channels: each channel with its description](./media/buzz-2.png)
 
-`Show Messages` lists the latest 50 conversations in a channel. Thread replies are counted on the message they belong to, as in Buzz.
+`Show Messages` lists the conversations in a channel, newest first, and loads older ones as you scroll. Thread replies are counted on the message they belong to, as in Buzz.
 
 ### Set Status
 

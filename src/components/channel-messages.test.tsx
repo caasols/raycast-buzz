@@ -53,7 +53,7 @@ describe("ChannelMessages", () => {
   it("loads the messages for the channel it was given", async () => {
     const client = fakeClient();
     render(<ChannelMessages client={client} channel={CHANNEL} />);
-    await waitFor(() => expect(client.getMessages).toHaveBeenCalledWith("chan-1"));
+    await waitFor(() => expect(client.getMessages).toHaveBeenCalledWith("chan-1", 50, undefined));
   });
 
   it("renders each message with the sender's name as the subtitle", async () => {
@@ -111,6 +111,12 @@ describe("ChannelMessages", () => {
     expect(emptyView.getAttribute("data-description")).toMatch(/repl/i);
     expect(emptyView.getAttribute("data-description")).not.toMatch(/no messages yet/i);
     expect(screen.queryAllByTestId("list-item")).toHaveLength(0);
+  });
+
+  it("does not claim there are only replies before anything has loaded", () => {
+    const client = fakeClient({ getMessages: vi.fn(() => new Promise(() => undefined)) });
+    render(<ChannelMessages client={client} channel={CHANNEL} />);
+    expect(screen.getByTestId("empty-view")).not.toHaveAttribute("data-title", "Only thread replies here");
   });
 
   it("keeps Open in Buzz reachable when the fetched window is all thread replies", async () => {
@@ -216,15 +222,61 @@ describe("ChannelMessages react action", () => {
     );
   });
 
-  it("reloads the message list after a successful reaction", async () => {
+  it("does not reload after a reaction, which changes nothing in the list", async () => {
     const client = fakeClient();
     render(<ChannelMessages client={client} channel={CHANNEL} />);
     await items();
-    expect(client.getMessages).toHaveBeenCalledTimes(1);
 
     fireEvent.click(screen.getAllByTestId("action").find((b) => b.dataset.title === "React (Like)")!);
 
-    await waitFor(() => expect(client.getMessages).toHaveBeenCalledTimes(2));
+    await waitFor(() => expect(showToast).toHaveBeenCalledWith(expect.objectContaining({ title: "Reaction sent" })));
+    expect(client.getMessages).toHaveBeenCalledTimes(1);
+  });
+
+  const OLDER = { until: 1700000000, before_id: "c".repeat(64) };
+  const loadMore = () => fireEvent.click(screen.getByTestId("load-more"));
+
+  it("adds older conversations to the list when scrolled to the end", async () => {
+    const getMessages = vi
+      .fn()
+      .mockResolvedValueOnce({ ...result([message({ id: "m1", content: "new" })]), older: OLDER })
+      .mockResolvedValueOnce(result([message({ id: "m2", content: "old" })]));
+    const client = fakeClient({ getMessages });
+    render(<ChannelMessages client={client} channel={CHANNEL} />);
+    await items();
+    expect(getMessages).toHaveBeenCalledWith("chan-1", 50, undefined);
+
+    loadMore();
+
+    await waitFor(() =>
+      expect(screen.getAllByTestId("list-item").map((item) => item.dataset.title)).toEqual(["new", "old"]),
+    );
+    expect(getMessages).toHaveBeenLastCalledWith("chan-1", 50, OLDER);
+    // That page was the last one, so there is nothing further to load.
+    expect(screen.getByTestId("list")).toHaveAttribute("data-has-more", "false");
+  });
+
+  it("keeps the messages already listed when the older ones cannot be loaded", async () => {
+    const getMessages = vi
+      .fn()
+      .mockResolvedValueOnce({ ...result([message({ id: "m1", content: "new" })]), older: OLDER })
+      .mockRejectedValueOnce(new Error("Cannot reach relay at https://relay.test"));
+    render(<ChannelMessages client={fakeClient({ getMessages })} channel={CHANNEL} />);
+    await items();
+
+    loadMore();
+
+    await waitFor(() =>
+      expect(showToast).toHaveBeenCalledWith({
+        style: Toast.Style.Failure,
+        title: "Could not load older messages",
+        message: "Cannot reach relay at https://relay.test",
+      }),
+    );
+    expect(screen.getAllByTestId("list-item").map((item) => item.dataset.title)).toEqual(["new"]);
+    expect(screen.queryByTestId("empty-view")).toBeNull();
+    // Raycast would otherwise ask again at once, and fail again, for as long as the end is in view.
+    expect(screen.getByTestId("list")).toHaveAttribute("data-has-more", "false");
   });
 
   it("publishes one reaction when React (Like) is fired twice before the first resolves", async () => {
@@ -250,7 +302,7 @@ describe("ChannelMessages react action", () => {
 
     expect(client.react).toHaveBeenCalledTimes(1);
     release();
-    await waitFor(() => expect(client.getMessages).toHaveBeenCalledTimes(2));
+    await waitFor(() => expect(showToast).toHaveBeenCalledWith(expect.objectContaining({ title: "Reaction sent" })));
     expect(client.react).toHaveBeenCalledTimes(1);
   });
 
@@ -274,7 +326,7 @@ describe("ChannelMessages react action", () => {
     await waitFor(() => expect(react).toHaveBeenCalledTimes(2));
   });
 
-  it("reports a rejected reaction with the relay's reason and does not reload", async () => {
+  it("reports a rejected reaction with the relay's reason", async () => {
     const client = fakeClient({
       react: vi.fn(async () => {
         throw new Error("Relay rejected the request: restricted");
@@ -294,8 +346,6 @@ describe("ChannelMessages react action", () => {
         }),
       ),
     );
-    // The list is only revalidated on success.
-    expect(client.getMessages).toHaveBeenCalledTimes(1);
   });
 
   it("stringifies a non-Error rejection into the failure toast", async () => {

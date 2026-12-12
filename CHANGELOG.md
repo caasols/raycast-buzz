@@ -15,6 +15,11 @@
   happens to match no longer comes first.
 - Reply counts are exact on relays that support it, and a channel busy with replies always shows its
   latest conversations.
+- Show Messages loads older conversations as you scroll, instead of stopping at the latest 50, on
+  relays that support it.
+- Browse Unread Messages says so when a workspace keeps what you have read in Buzz's newer way,
+  which it cannot read yet, instead of showing counts that are wrong.
+- A private key that cannot belong to any account is reported as soon as a command opens.
 - Messages show who sent them by name instead of by a piece of their key.
 - Open in Buzz on a channel now works in Buzz 1.x, which reported an error for the old link.
 - Search Channels and Search Messages now include messages posted by agents.

@@ -201,6 +201,7 @@ export function List(props: {
   onSearchTextChange?: (text: string) => void;
   throttle?: boolean;
   filtering?: boolean | { keepSectionOrder: boolean };
+  pagination?: { pageSize: number; hasMore: boolean; onLoadMore: () => void };
   actions?: ReactNode;
 }) {
   const items: ReactNode[] = [];
@@ -248,7 +249,10 @@ export function List(props: {
       data-native-filtering={String(
         props.filtering === undefined ? props.onSearchTextChange === undefined : Boolean(props.filtering),
       )}
+      data-has-more={props.pagination && String(props.pagination.hasMore)}
     >
+      {/* Stands in for scrolling to the end, which is when Raycast asks for more. */}
+      {props.pagination?.hasMore && <button data-testid="load-more" onClick={props.pagination.onLoadMore} />}
       <input
         data-testid="search-bar"
         placeholder={props.searchBarPlaceholder}

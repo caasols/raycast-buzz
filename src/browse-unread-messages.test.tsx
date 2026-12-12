@@ -91,7 +91,7 @@ describe("Browse Unread Messages", () => {
     const client = setUp([unread("c1")]);
     await rows();
     fireEvent.click(screen.getByText("Show Messages"));
-    await waitFor(() => expect(client.getMessages).toHaveBeenCalledWith("c1"));
+    await waitFor(() => expect(client.getMessages).toHaveBeenCalledWith("c1", 50, undefined));
   });
 
   it("counts again on Refresh", async () => {

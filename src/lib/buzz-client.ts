@@ -14,7 +14,9 @@ import type {
   Listing,
   Mention,
   Message,
+  MessagePage,
   NostrEvent,
+  PageCursor,
   UnreadChannel,
   UnreadListing,
   UserStatus,
@@ -182,6 +184,25 @@ function summaryReplyCount(summary: NostrEvent): number {
     return (usable as number | undefined) ?? 0;
   } catch {
     return 0;
+  }
+}
+
+/**
+ * Where the page after this channel window starts, from the event that closes
+ * it. Only that event knows: a page can be short and still have more after it.
+ * One that cannot be read ends the list rather than failing it.
+ */
+function olderPage(bounds: NostrEvent): PageCursor | undefined {
+  try {
+    const { has_more, next_cursor } = JSON.parse(bounds.content) as {
+      has_more?: unknown;
+      next_cursor?: { created_at?: unknown; id?: unknown } | null;
+    };
+    const { created_at, id } = next_cursor ?? {};
+    if (has_more !== true || typeof created_at !== "number" || typeof id !== "string") return undefined;
+    return { until: created_at, before_id: id };
+  } catch {
+    return undefined;
   }
 }
 
@@ -380,7 +401,7 @@ export class BuzzClient {
   private async queryAll(filter: Filter, maxPages = MAX_PAGES): Promise<{ events: NostrEvent[]; complete: boolean }> {
     const seen = new Set<string>();
     const all: NostrEvent[] = [];
-    let cursor: { until: number; before_id: string } | undefined;
+    let cursor: PageCursor | undefined;
 
     for (let page = 0; page < maxPages; page++) {
       const events = await this.query([{ ...filter, limit: RELAY_MAX_RESULTS, ...cursor }]);
@@ -432,9 +453,10 @@ export class BuzzClient {
    *
    * `fetchedCount` is how many events that was drawn from. It is above zero with
    * no messages only on a relay without channel windows; see
-   * `collapsedMessages`.
+   * `collapsedMessages`. Such a relay gives only the latest messages, so `older`
+   * is never set there.
    */
-  async getMessages(channelId: string, limit = 50): Promise<{ messages: Message[]; fetchedCount: number }> {
+  async getMessages(channelId: string, limit = 50, after?: PageCursor): Promise<MessagePage> {
     const window = await this.query([
       {
         kinds: MESSAGE_KINDS,
@@ -443,9 +465,15 @@ export class BuzzClient {
         top_level: true,
         include_summaries: true,
         include_aux: true,
+        ...after,
       },
     ]);
-    if (!window.some((event) => event.kind === KIND_WINDOW_BOUNDS)) return this.collapsedMessages(channelId, limit);
+    const bounds = window.find((event) => event.kind === KIND_WINDOW_BOUNDS);
+    if (!bounds) {
+      // The other way of reading has no pages: it would list the latest messages again.
+      if (after) throw new RelayError("Relay returned an unexpected response to a query");
+      return this.collapsedMessages(channelId, limit);
+    }
 
     const replyCounts = new Map(
       window
@@ -460,6 +488,7 @@ export class BuzzClient {
         replyCount: replyCounts.get(event.id) ?? 0,
       })),
       fetchedCount: rows.length,
+      older: olderPage(bounds),
     };
   }
 
@@ -477,10 +506,7 @@ export class BuzzClient {
    * count before the reply filter) is what lets a caller tell that case apart
    * from a truly empty channel, where `fetchedCount` is 0 too.
    */
-  private async collapsedMessages(
-    channelId: string,
-    limit: number,
-  ): Promise<{ messages: Message[]; fetchedCount: number }> {
+  private async collapsedMessages(channelId: string, limit: number): Promise<MessagePage> {
     const events = uniqueEvents(
       await this.query([
         { kinds: MESSAGE_KINDS, "#h": [channelId], limit: Math.min(limit * OVER_FETCH, RELAY_MAX_RESULTS) },
@@ -827,6 +853,7 @@ export class BuzzClient {
     const [read, memberships] = await Promise.all([
       this.readState(me, now),
       this.queryAll({ kinds: [39002], "#p": [me] }),
+      this.checkReadStateIsCurrent(),
     ]);
     const memberOf = [...new Set(memberships.events.map((event) => toChannel(event).id).filter((id) => id !== ""))];
 
@@ -874,6 +901,31 @@ export class BuzzClient {
       complete: [memberships, ...described, ...walks].every((walk) => walk.complete),
       readStateComplete: read.complete,
     };
+  }
+
+  /**
+   * Throws when Buzz keeps what we have read in its newer API (`buzz_v1` in the
+   * relay's NIP-11 description). The Buzz app then stops updating the records
+   * `readState` reads while the relay goes on serving them, so every count would
+   * look right and be wrong.
+   *
+   * A relay with no such description is an older one and has no such API. One
+   * that fails to answer may well have it, so that failure is reported.
+   */
+  private async checkReadStateIsCurrent(): Promise<void> {
+    let res: Response;
+    try {
+      res = await fetch(`${this.relayUrl}/`, { headers: { Accept: "application/nostr+json" } });
+    } catch {
+      throw new RelayError(`Cannot reach relay at ${this.relayUrl}`);
+    }
+    if (res.status >= 500) throw new RelayError(`Relay rejected the request (status ${res.status})`, res.status);
+    const info = (await res.json().catch(() => null)) as { buzz_v1?: unknown } | null;
+    if (info?.buzz_v1) {
+      throw new RelayError(
+        "Your workspace now stores what you have read in a new way that this extension cannot read yet, so any count would be wrong. Check your unread messages in Buzz.",
+      );
+    }
   }
 
   /**

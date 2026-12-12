@@ -90,6 +90,21 @@ async function main() {
       const { messages: conversations } = await client.getMessages(channels[0].id);
       const replies = conversations.reduce((total, message) => total + message.replyCount, 0);
       console.log(`PASS: ${conversations.length} conversation(s) with ${replies} replies in total`);
+
+      console.log("Reading the same conversations a page at a time...");
+      const first = await client.getMessages(channels[0].id, 1);
+      if (first.older) {
+        const second = await client.getMessages(channels[0].id, 1, first.older);
+        const paged = [...first.messages, ...second.messages].map((message) => message.id);
+        const expected = conversations.slice(0, 2).map((message) => message.id);
+        if (paged.join() !== expected.join()) {
+          console.log(`FAIL: Two pages of one gave ${paged.join()} instead of ${expected.join()}`);
+          process.exit(1);
+        }
+        console.log("PASS: The second page goes on where the first one ends");
+      } else {
+        console.log("Skipping the paging check: one conversation only, or a relay without pages");
+      }
     }
 
     console.log("Setting status with text, an emoji and an end...");
@@ -124,9 +139,8 @@ async function main() {
     // DM path. This publishes a real kind:41010 event that opens a real
     // conversation with that pubkey, which the other person will see appear, so
     // it is opt-in rather than automatic. Use somebody else's pubkey, or one
-    // belonging to an agent you own: pointing it at your own pubkey makes the
-    // relay answer 500, because a conversation whose only participant is
-    // yourself is a case it does not handle.
+    // belonging to an agent you own: a conversation needs somebody besides you,
+    // and the relay refuses one without.
     const dmPubkey = process.env.BUZZ_SMOKE_DM_PUBKEY;
     if (dmPubkey) {
       console.log(`Opening a DM with ${dmPubkey}...`);

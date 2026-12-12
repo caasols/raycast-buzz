@@ -51,6 +51,15 @@ describe("parseSecretKey", () => {
     expect(() => parseSecretKey(`0${HEX_KEY}`)).toThrow();
   });
 
+  it.each([
+    ["zero", "0".repeat(64)],
+    ["past the end of the curve", "f".repeat(64)],
+    ["zero, as an nsec", nip19.nsecEncode(new Uint8Array(32))],
+  ])("rejects a well-formed key that no account can have: %s", (_case, key) => {
+    // Otherwise every command fails later with an error from the crypto library.
+    expect(() => parseSecretKey(key)).toThrow("This private key is not valid. Check that you copied all of it.");
+  });
+
   it("rejects a malformed nsec", () => {
     expect(() => parseSecretKey("nsec1notarealkey")).toThrow();
   });
