@@ -122,10 +122,7 @@ describe("Send Message", () => {
 
     await waitFor(() => expect(rowTitled("Bo").getAttribute("data-section")).toBe("People"));
     expect(mocks.searchPeople).toHaveBeenCalledWith(expect.anything(), "bo");
-    // The row shows a shortened pubkey, and restates the query as a keyword so
-    // Raycast's native filter cannot hide a person the relay already matched.
     expect(rowTitled("Bo").getAttribute("data-subtitle")).toBe("bbbbbbbb");
-    expect(rowTitled("Bo").getAttribute("data-keywords")).toBe("bo");
   });
 
   it("hides the People section again once the search is cleared", async () => {
@@ -302,7 +299,7 @@ describe("Send Message", () => {
     mocks.searchPeople.mockRejectedValue(new Error("search unavailable"));
     render(<Command />);
     await loaded();
-    search("bo");
+    search("gen");
 
     await waitFor(() =>
       expect(showToast).toHaveBeenCalledWith({
@@ -411,16 +408,53 @@ describe("Send Message", () => {
     });
   });
 
-  it("asks Raycast for native filtering, since onSearchTextChange otherwise turns it off", async () => {
-    // The stub cannot reproduce Raycast's own filtering, so this only pins the
-    // prop the command passes rather than the filtering behaviour it produces.
-    mocks.getClient.mockReturnValue(fakeClient());
+  it("lists only the channels and conversations whose own name matches", async () => {
+    // Raycast's native filtering also reads the subtitle, so "hari" used to put
+    // a channel first because h, a, r and i appear in its description, and Enter
+    // would have written to that channel.
+    mocks.getClient.mockReturnValue(
+      fakeClient({
+        listChannels: vi.fn(async () =>
+          listing([
+            { id: "chan-1", name: "general", about: "Where Hari shares the news" },
+            { id: "chan-2", name: "hari-tests" },
+          ]),
+        ),
+        listDirectMessages: vi.fn(async () =>
+          listing([...DMS, { channelId: "dm-2", participants: ["cc".repeat(32)], name: "Hari" }]),
+        ),
+      }),
+    );
     render(<Command />);
     await loaded();
-    expect(screen.getByTestId("list")).toHaveAttribute("data-filtering", "true");
-    // keepSectionOrder keeps Channels/Direct Messages/People in that order
-    // instead of being re-ranked by match quality.
-    expect(screen.getByTestId("list")).toHaveAttribute("data-filtering-config", '{"keepSectionOrder":true}');
+    search("hari");
+
+    await waitFor(() => expect(rows().map((r) => r.getAttribute("data-title"))).toEqual(["hari-tests", "Hari"]));
+    // Native filtering has to stay off, or it would filter these rows again.
+    expect(screen.getByTestId("list")).toHaveAttribute("data-native-filtering", "false");
+  });
+
+  it("finds a nameless channel by the id it is listed under", async () => {
+    mocks.getClient.mockReturnValue(
+      fakeClient({ listChannels: vi.fn(async () => listing([...CHANNELS, { id: "chan-9", name: "" }])) }),
+    );
+    render(<Command />);
+    await loaded();
+    search("chan-9");
+
+    await waitFor(() => expect(rows().map((r) => r.getAttribute("data-title"))).toEqual(["chan-9"]));
+  });
+
+  it("lists everyone the relay found, whatever name they are shown under", async () => {
+    // The relay also matches a name other than the one displayed, so its answer
+    // is not filtered again here.
+    mocks.getClient.mockReturnValue(fakeClient());
+    mocks.searchPeople.mockResolvedValue(PEOPLE);
+    render(<Command />);
+    await loaded();
+    search("roberto");
+
+    await waitFor(() => expect(rows().map((r) => r.getAttribute("data-title"))).toEqual(["Bo"]));
   });
 
   it("treats a whitespace-only query as no query at all", async () => {

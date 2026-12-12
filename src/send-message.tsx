@@ -3,6 +3,7 @@ import { List, ActionPanel, Action, Icon, showToast, Toast, useNavigation } from
 import { usePromise } from "@raycast/utils";
 import { getClient } from "./lib/preferences";
 import { searchPeople } from "./lib/directory";
+import { matchingByName } from "./lib/text-match";
 import { errorMessage } from "./lib/errors";
 import { ErrorView } from "./components/error-view";
 import { ComposeMessage } from "./components/compose-message";
@@ -95,13 +96,12 @@ export default function Command() {
       throttle
       onSearchTextChange={setQuery}
       searchBarPlaceholder="Search channels, conversations and people"
-      // Supplying onSearchTextChange implicitly turns Raycast's own filtering off
-      // (see the same rule in src/components/status-form.tsx), which would leave
-      // every channel and conversation on screen while typing. Restoring it here,
-      // with keepSectionOrder so Channels/Direct Messages/People stay in that
-      // order rather than being re-ranked by match quality.
-      filtering={{ keepSectionOrder: true }}
     >
+      {/* Supplying onSearchTextChange turns Raycast's own filtering off, and it
+          stays off: that filter also reads the subtitle, so a channel could come
+          first because of its description and Enter would write to the wrong
+          place. Channels and conversations are matched by name below, and People
+          are what the relay matched. */}
       {/* Two different states reach the same empty view: a relay with nothing on
           it, and a search that matched nothing. This command already tracks the
           query, so it can tell them apart and must, rather than telling someone
@@ -128,7 +128,7 @@ export default function Command() {
 
       {data && (
         <List.Section title="Channels" subtitle={data.channelsComplete ? undefined : INCOMPLETE_SUBTITLE}>
-          {data.channels.map((channel) => (
+          {matchingByName(data.channels, (channel) => channel.name || channel.id, query).map((channel) => (
             <List.Item
               key={channel.id}
               title={channel.name || channel.id}
@@ -157,7 +157,7 @@ export default function Command() {
 
       {data && (
         <List.Section title="Direct Messages" subtitle={data.conversationsComplete ? undefined : INCOMPLETE_SUBTITLE}>
-          {data.conversations.map((conversation) => (
+          {matchingByName(data.conversations, (conversation) => conversation.name, query).map((conversation) => (
             <List.Item
               key={conversation.channelId}
               title={conversation.name}
@@ -191,13 +191,6 @@ export default function Command() {
               title={person.name}
               subtitle={person.pubkey.slice(0, 8)}
               icon={Icon.PersonCircle}
-              // The relay already matched this person against the current query
-              // (possibly on a profile field other than their displayed name), so
-              // native filtering re-matching only the title could hide a row Raycast
-              // itself is responsible for surfacing. Forcing a match via keywords is
-              // correct here, not a workaround: it restates a result the search
-              // already returned.
-              keywords={[query]}
               actions={
                 <ActionPanel>
                   <Action

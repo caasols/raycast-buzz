@@ -157,10 +157,6 @@ function ListItem(props: {
   accessories?: { text?: string; date?: Date; tag?: unknown; icon?: unknown }[];
   icon?: unknown;
   section?: string;
-  // The stub does no native filtering, so keywords have nothing to match
-  // against here; they are rendered as an attribute instead so a test can pin
-  // that a row passes the keywords Raycast's real filter would receive.
-  keywords?: string[];
 }) {
   return (
     <div
@@ -169,7 +165,6 @@ function ListItem(props: {
       data-subtitle={props.subtitle}
       data-icon={iconAttr(props.icon)}
       data-section={props.section}
-      data-keywords={props.keywords?.join(" ")}
       data-accessories={props.accessories?.map((a) => a.text ?? (a.date ? a.date.toISOString() : "")).join(" ")}
     >
       {props.actions}
@@ -244,13 +239,6 @@ export function List(props: {
       data-testid="list"
       data-loading={String(Boolean(props.isLoading))}
       data-navigation-title={props.navigationTitle}
-      // The stub does no actual filtering (native Raycast filtering is not
-      // something jsdom can reproduce), so this pins the prop a command passes
-      // rather than the filtering behaviour itself: it exists so a regression
-      // that drops `filtering` back to Raycast's onSearchTextChange default
-      // (false) is still caught, even though what that default actually does
-      // to the rendered list is not something this stub can show.
-      data-filtering={String(Boolean(props.filtering))}
       // Whether Raycast itself would be filtering this list, per the documented
       // default in SearchBarInterface: `filtering` is false when
       // onSearchTextChange is specified and true otherwise, unless set
@@ -260,9 +248,6 @@ export function List(props: {
       data-native-filtering={String(
         props.filtering === undefined ? props.onSearchTextChange === undefined : Boolean(props.filtering),
       )}
-      /* The full filtering prop, serialized, so options like keepSectionOrder
-         are assertable; the boolean data-filtering above collapses them away. */
-      data-filtering-config={props.filtering === undefined ? undefined : JSON.stringify(props.filtering)}
     >
       <input
         data-testid="search-bar"

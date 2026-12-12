@@ -1,5 +1,5 @@
 import { BuzzClient } from "../src/lib/buzz-client";
-import { parseSecretKey } from "../src/lib/nostr";
+import { getPublicKeyHex, parseSecretKey } from "../src/lib/nostr";
 import { errorMessage } from "../src/lib/errors";
 import { searchPeople } from "../src/lib/directory";
 
@@ -65,12 +65,25 @@ async function main() {
     const mentions = await client.listMentions();
     console.log(`PASS: ${mentions.items.length} mention(s)${mentions.complete ? "" : " (there are older ones)"}`);
 
+    // Our own name is the one name that has to be there: the relay does not
+    // leave out whoever is searching, and puts an exact match first.
     console.log("Searching people by name...");
-    const byName = await client.searchProfiles("a", 20);
-    const people = await searchPeople(client, "a");
-    console.log(
-      `PASS: ${people.length} person(s) found${byName ? "" : " (this relay has no name search; used NIP-50)"}`,
-    );
+    const me = getPublicKeyHex(secretKey);
+    const myName = (await client.lookupProfiles([me])).get(me);
+    if (myName === undefined) {
+      console.log("Skipping the people check: your Buzz profile has no name to search for");
+    } else {
+      const byName = await client.searchProfiles(myName, 20);
+      const people = await searchPeople(client, myName);
+      if (!people.some((person) => person.pubkey === me)) {
+        console.log(`FAIL: Searching for your own name, "${myName}", found ${people.length} person(s) but not you`);
+        process.exit(1);
+      }
+      console.log(
+        `PASS: Searching for your own name, "${myName}", found you` +
+          `${byName ? "" : " (this relay has no name search; used NIP-50)"}`,
+      );
+    }
 
     if (channels.length > 0) {
       console.log("Reading reply counts...");

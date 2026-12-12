@@ -11,6 +11,8 @@
   choose, and each preset remembers its own duration. A custom status ends today unless you change
   it, as in Buzz.
 - Finding somebody to message looks at names only, best match first, on relays that support it.
+- Send Message lists a channel only when its name matches what you type, so one whose description
+  happens to match no longer comes first.
 - Reply counts are exact on relays that support it, and a channel busy with replies always shows its
   latest conversations.
 - Messages show who sent them by name instead of by a piece of their key.
