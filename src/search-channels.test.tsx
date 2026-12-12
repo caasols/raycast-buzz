@@ -3,7 +3,8 @@
  */
 import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
 import { render, screen, fireEvent, cleanup, waitFor } from "@testing-library/react";
-import { showToast, Toast } from "@raycast/api";
+import { popToRoot, showToast, Toast } from "@raycast/api";
+import { getFeedChannel } from "./lib/feed-channel";
 import type { Channel } from "./lib/types";
 
 const mocks = vi.hoisted(() => ({ getClient: vi.fn() }));
@@ -183,5 +184,60 @@ describe("Search Channels", () => {
         "Nothing found or matched in the records this extension could page through. The relay may have more, so the list may be incomplete.",
       ),
     );
+  });
+});
+
+describe("Search Channels and the Channel Feed widget", () => {
+  const actionsOf = (row: HTMLElement) => [...row.querySelectorAll<HTMLElement>("[data-testid='action']")];
+
+  it("puts a channel in the widget and goes back to where the card is", async () => {
+    mocks.getClient.mockReturnValue(fakeClient());
+    render(<Command />);
+    const actions = actionsOf((await items())[1]);
+    expect(actions.map((action) => action.dataset.title)).toEqual([
+      "Open in Buzz",
+      "Show Messages",
+      "Show in Channel Feed",
+      "Copy Channel ID",
+    ]);
+    fireEvent.click(actions[2]);
+    await waitFor(() => expect(popToRoot).toHaveBeenCalledOnce());
+    expect(await getFeedChannel()).toBe("uuid-2");
+    expect(showToast).toHaveBeenCalledExactlyOnceWith({
+      style: Toast.Style.Success,
+      title: "Channel Feed now shows random",
+    });
+  });
+
+  it("names a nameless channel by its id", async () => {
+    mocks.getClient.mockReturnValue(
+      fakeClient({ listChannels: vi.fn(async () => listing([{ id: "uuid-3", name: "" }])) }),
+    );
+    render(<Command />);
+    await items();
+    fireEvent.click(screen.getByText("Show in Channel Feed"));
+    await waitFor(() =>
+      expect(showToast).toHaveBeenCalledWith(expect.objectContaining({ title: "Channel Feed now shows uuid-3" })),
+    );
+  });
+
+  it("makes that the Enter action when the widget asked for a channel", async () => {
+    mocks.getClient.mockReturnValue(fakeClient());
+    render(<Command launchContext={{ chooseFeedChannel: true }} />);
+    const actions = actionsOf((await items())[0]);
+    expect(actions.map((action) => action.dataset.title)).toEqual([
+      "Show in Channel Feed",
+      "Open in Buzz",
+      "Show Messages",
+      "Copy Channel ID",
+    ]);
+    expect(screen.getByTestId("search-bar")).toHaveAttribute("placeholder", "Choose a channel for Channel Feed");
+  });
+
+  it("keeps its usual search bar otherwise", async () => {
+    mocks.getClient.mockReturnValue(fakeClient());
+    render(<Command />);
+    await items();
+    expect(screen.getByTestId("search-bar")).toHaveAttribute("placeholder", "Filter channels");
   });
 });

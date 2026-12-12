@@ -28,6 +28,7 @@ export const popToRoot = vi.fn(async () => undefined);
 export const openExtensionPreferences = vi.fn(async () => undefined);
 export const showHUD = vi.fn(async () => undefined);
 export const getPreferenceValues = vi.fn(() => ({}) as never);
+export const launchCommand = vi.fn(async (_options?: unknown) => undefined);
 
 // Resolves `true` by default so a command that gates a destructive action
 // behind `confirmAlert` keeps working in tests that don't care about the
@@ -272,6 +273,65 @@ List.Item = ListItem;
 List.EmptyView = ListEmptyView;
 List.Section = ListSection;
 
+/* ------------------------------------------------------------------- Widget */
+
+type WidgetAccessory = { text?: string; icon?: unknown; tooltip?: string };
+
+// Raycast stops a widget that uses Action.Push, so the stub does as well.
+const InWidget = createContext(false);
+
+function WidgetListItem(props: {
+  id?: string;
+  title: string;
+  subtitle?: string;
+  icon?: unknown;
+  accessories?: WidgetAccessory[];
+  actions?: ReactNode;
+}) {
+  if (props.actions && !props.id) throw new Error("A widget item with actions needs an id");
+  return (
+    <div
+      data-testid="widget-item"
+      data-id={props.id}
+      data-title={props.title}
+      data-subtitle={props.subtitle}
+      data-icon={iconAttr(props.icon)}
+      data-accessories={props.accessories?.map(({ icon, text }) => [icon, text].filter(Boolean).join(":")).join(" ")}
+      data-tooltips={props.accessories?.map(({ tooltip }) => tooltip ?? "").join(" | ")}
+    >
+      {props.actions}
+    </div>
+  );
+}
+
+function WidgetEmptyState(props: { title: string; subtitle?: string }) {
+  return <div data-testid="widget-empty-state" data-title={props.title} data-subtitle={props.subtitle} />;
+}
+
+// Raycast shows the empty state only on a card without items, and refuses a
+// card on which two items share an id. Past twelve items it drops the rest with
+// a warning; here that fails, so that a widget chooses what to leave out.
+function WidgetList(props: { isLoading: boolean; layout?: string; actions?: ReactNode; children?: ReactNode }) {
+  const children = Children.toArray(props.children).filter((child) => isValidElement<{ id?: string }>(child));
+  const items = children.filter((child) => child.type === WidgetListItem);
+  const ids = items.map((item) => item.props.id).filter(Boolean);
+  if (new Set(ids).size < ids.length) throw new Error("Two widget items have the same id");
+  if (items.length > 12) throw new Error("A widget list shows at most 12 items");
+  return (
+    <InWidget.Provider value={true}>
+      <div data-testid="widget-list" data-loading={String(props.isLoading)} data-layout={props.layout}>
+        {items.length > 0 ? items : children.filter((child) => child.type === WidgetEmptyState)}
+        <div data-testid="widget-actions">{props.actions}</div>
+      </div>
+    </InWidget.Provider>
+  );
+}
+
+WidgetList.Item = WidgetListItem;
+WidgetList.Layout = { Tiles: "tiles", Rows: "rows" };
+
+export const Widget = { List: WidgetList, EmptyState: WidgetEmptyState };
+
 /* --------------------------------------------------------------------- Form */
 
 function FormTextField(props: { id: string; title?: string; placeholder?: string; defaultValue?: string }) {
@@ -452,6 +512,7 @@ Action.Style = { Regular: "regular", Destructive: "destructive" };
 
 function ActionPush(props: { title: string; target: ReactNode; icon?: unknown; shortcut?: unknown }) {
   const [pushed, setPushed] = useState(false);
+  if (useContext(InWidget)) throw new Error("Action.Push is not supported in widgets");
   if (pushed) return <div data-testid="pushed-view">{props.target}</div>;
   return (
     <button

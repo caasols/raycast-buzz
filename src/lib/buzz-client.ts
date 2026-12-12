@@ -17,6 +17,7 @@ import type {
   MessagePage,
   NostrEvent,
   PageCursor,
+  RecentConversation,
   UnreadChannel,
   UnreadListing,
   UserStatus,
@@ -818,6 +819,43 @@ export class BuzzClient {
         name: conversationName(conversation.participants, names),
       })),
       complete,
+    };
+  }
+
+  /**
+   * The conversations with the latest messages, newest first. `complete` is
+   * false when there are, or may be, more. One nobody has written in is left out.
+   *
+   * One query reads the latest messages of all of them together instead of one
+   * each. A busy conversation can fill that answer and push others out of it,
+   * but those are then older than everything in it, so the order still holds.
+   */
+  async listRecentConversations(limit: number): Promise<Listing<RecentConversation>> {
+    const me = getPublicKeyHex(this.secretKey);
+    const { items: conversations, complete } = await this.listDirectMessages();
+    const byId = new Map<string | undefined, DirectMessage>(conversations.map((dm) => [dm.channelId, dm]));
+
+    const answers = await Promise.all(
+      batched(conversations.map((dm) => dm.channelId)).map((ids) =>
+        this.query([{ kinds: MESSAGE_KINDS, "#h": ids, limit: RELAY_MAX_RESULTS }]),
+      ),
+    );
+    const latest = new Map<DirectMessage, NostrEvent>();
+    for (const event of answers.flat().sort(newestFirst)) {
+      const conversation = byId.get(tagValue(event, "h"));
+      if (conversation && !latest.has(conversation)) latest.set(conversation, event);
+    }
+
+    const shown = [...latest].slice(0, limit);
+    const events = shown.map(([, event]) => event);
+    const [edited, names] = await Promise.all([this.withEdits(events), this.authorNames(events)]);
+    return {
+      items: shown.map(([conversation], i) => ({
+        ...conversation,
+        lastMessage: toMessage(edited[i], names),
+        lastMessageIsMine: edited[i].pubkey === me,
+      })),
+      complete: complete && latest.size <= limit,
     };
   }
 

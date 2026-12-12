@@ -14,7 +14,7 @@ The extension talks straight to your Buzz relay, the server your workspace runs 
 
 Get it from the [Raycast Store](https://www.raycast.com/caasols/buzz), then enter your relay URL and private key under [Preferences](#preferences). To run it from source, see [Development](#development).
 
-The Store version dates from October 30, 2026. `Browse Unread Messages`, `Search Mentions`, and statuses that clear themselves are not in it yet, and its `Open in Buzz` shows an error for channels in Buzz 1.x. To get all of this now, run the extension from source.
+The Store version dates from October 30, 2026. The widgets, `Browse Unread Messages`, `Search Mentions`, and statuses that clear themselves are not in it yet, and its `Open in Buzz` shows an error for channels in Buzz 1.x. To get all of this now, run the extension from source.
 
 ## Features
 
@@ -25,6 +25,7 @@ The Store version dates from October 30, 2026. `Browse Unread Messages`, `Search
 - Messages to a channel, an existing conversation, or any person or agent you find by name
 - Status presets with an emoji and a duration, such as Lunch for one hour
 - Links that open a channel or message in the Buzz app
+- Widgets that show unread messages, mentions, direct messages, or a channel in Root Search
 
 ## Commands
 
@@ -89,6 +90,23 @@ Each preset remembers its own duration and doesn't clear until you give it one. 
 | `Clear Status`      | `Ctrl X`      | Removes your current status          |
 | `Delete Preset`     | `Ctrl X`      | Deletes the selected preset          |
 
+## Widgets
+
+Widgets are cards at the top of Root Search. Run Raycast's `Manage Widgets` command to add them.
+
+| Widget                   | What it shows                                                 | `Enter` on the card          |
+| ------------------------ | ------------------------------------------------------------- | ---------------------------- |
+| `Unread Messages`        | Unread and mention counts, direct messages and mentions first | Opens Browse Unread Messages |
+| `Recent Mentions`        | Who tagged you, what they said, and how long ago              | Opens Search Mentions        |
+| `Recent Direct Messages` | Your latest conversations, with the last message in each      | Opens Send Message           |
+| `Channel Feed`           | The latest messages in one channel, with their reply counts   | Opens the channel in Buzz    |
+
+Click a row, or press `Cmd 1` to `Cmd 9`, to open it in Buzz. If only one row is showing, `Enter` opens that row instead. A card holds up to 12 rows, and a wider one shows more of them at once.
+
+To choose what `Channel Feed` shows, press `Enter` on the empty card and pick a channel from the list. `Change Channel` in its `Cmd K` menu, or `Show in Channel Feed` in Search Channels, changes it later.
+
+Cards load again each time Raycast shows them, and every 10 minutes while it is hidden. In `Unread Messages`, `5+` means there are at least five, and `~5` means there may be fewer.
+
 ## Preferences
 
 Both preferences are required. If one is missing or malformed, every command tells you and links to the preferences screen.
@@ -103,6 +121,8 @@ Both preferences are required. If one is missing or malformed, every command tel
 Your private key stays on your Mac. Raycast stores it as a password preference, and the extension uses it to sign each request (NIP-98) and to decrypt your read positions. The relay receives signatures, never the key, and error messages never include your key or the contents of a request.
 
 The extension has no telemetry and contacts no host other than your relay.
+
+Widgets show names and message text in Root Search, and Raycast keeps the last version of each card on your Mac.
 
 - Direct messages are private but not end-to-end encrypted. Your relay controls who can read them, and the relay itself can read their content. This is how Buzz works, with or without this extension.
 - `Browse Unread Messages` needs a relay that can report read positions. On an older one it shows an error instead of guessing.

@@ -51,6 +51,15 @@ async function main() {
       }
     }
 
+    console.log("Listing the latest direct messages...");
+    const recent = await client.listRecentConversations(12);
+    const times = recent.items.map((item) => item.lastMessage.createdAt);
+    if (times.some((time, i) => i > 0 && time > times[i - 1])) {
+      console.log("FAIL: The latest conversations are out of order");
+      process.exit(1);
+    }
+    console.log(`PASS: ${recent.items.length} conversation(s), by their latest message`);
+
     // Read-only: it counts from the read positions Buzz stored, and writes none.
     console.log("Counting unread messages...");
     const unread = await client.listUnread();

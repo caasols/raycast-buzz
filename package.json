@@ -56,6 +56,32 @@
       "mode": "view"
     }
   ],
+  "widgets": [
+    {
+      "name": "unread-messages",
+      "title": "Unread Messages",
+      "description": "Channels and conversations with unread messages in Buzz, the ones meant for you first",
+      "interval": "10m"
+    },
+    {
+      "name": "recent-mentions",
+      "title": "Recent Mentions",
+      "description": "The latest Buzz messages that tag you",
+      "interval": "10m"
+    },
+    {
+      "name": "recent-direct-messages",
+      "title": "Recent Direct Messages",
+      "description": "Your latest Buzz conversations, with the last message in each",
+      "interval": "10m"
+    },
+    {
+      "name": "channel-feed",
+      "title": "Channel Feed",
+      "description": "The latest messages in one Buzz channel. To choose which, press Cmd K on the card",
+      "interval": "10m"
+    }
+  ],
   "preferences": [
     {
       "name": "relayUrl",

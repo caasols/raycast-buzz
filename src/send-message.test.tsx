@@ -84,6 +84,43 @@ async function loaded() {
   await waitFor(() => expect(rowTitled("general")).toBeTruthy());
 }
 
+describe("Send Message opened from a widget", () => {
+  it.each([
+    ["a channel", "chan-2", "To: random"],
+    ["a conversation", "dm-1", "To: Ada"],
+  ])("goes straight to writing in %s", async (_what, channelId, to) => {
+    const client = fakeClient();
+    mocks.getClient.mockReturnValue(client);
+    render(<Command launchContext={{ channelId }} />);
+    expect((await waitFor(() => screen.getByTestId("form-description"))).textContent).toBe(to);
+    typeMessage("hello");
+    fireEvent.click(screen.getByTestId("submit"));
+    await waitFor(() => expect(client.sendMessage).toHaveBeenCalledExactlyOnceWith(channelId, "hello"));
+  });
+
+  it("calls a channel without a name by its id", async () => {
+    mocks.getClient.mockReturnValue(
+      fakeClient({ listChannels: vi.fn(async () => listing([{ id: "chan-3", name: "" }])) }),
+    );
+    render(<Command launchContext={{ channelId: "chan-3" }} />);
+    expect((await waitFor(() => screen.getByTestId("form-description"))).textContent).toBe("To: chan-3");
+  });
+
+  it("does not offer other places to write while it looks the channel up", async () => {
+    mocks.getClient.mockReturnValue(fakeClient({ listChannels: () => new Promise(() => undefined) }));
+    render(<Command launchContext={{ channelId: "chan-2" }} />);
+    expect(screen.getByTestId("list").dataset.loading).toBe("true");
+    expect(screen.queryAllByTestId("list-item")).toEqual([]);
+  });
+
+  it("lists everything when the channel is gone", async () => {
+    mocks.getClient.mockReturnValue(fakeClient());
+    render(<Command launchContext={{ channelId: "gone" }} />);
+    await loaded();
+    expect(screen.queryByTestId("form")).toBeNull();
+  });
+});
+
 describe("Send Message", () => {
   it("lists channels and existing conversations in their own sections", async () => {
     mocks.getClient.mockReturnValue(fakeClient());

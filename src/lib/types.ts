@@ -97,6 +97,12 @@ export interface DirectMessage {
   name: string;
 }
 
+/** A conversation with the last thing said in it. */
+export interface RecentConversation extends DirectMessage {
+  lastMessage: Message;
+  lastMessageIsMine: boolean;
+}
+
 /**
  * A list read by walking the relay, with whether the walk reached the end.
  * `complete: false` means the walk stopped early (its page cap, or a relay that
@@ -107,7 +113,6 @@ export interface Listing<T> {
   complete: boolean;
 }
 
-/** A channel or conversation with something unread in it. */
 export interface MessagePage {
   messages: Message[];
   /** How many events the messages were drawn from; see `BuzzClient.getMessages`. */
@@ -116,6 +121,7 @@ export interface MessagePage {
   older?: PageCursor;
 }
 
+/** A channel or conversation with something unread in it. */
 export interface UnreadChannel {
   channel: Channel;
   isDm: boolean;

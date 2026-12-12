@@ -2869,3 +2869,119 @@ describe("BuzzClient.listMentions", () => {
     await expect(client.listMentions()).rejects.toThrow("Cannot reach relay");
   });
 });
+
+describe("BuzzClient.listRecentConversations", () => {
+  const ADA = "ad".repeat(32);
+  const BO = "b0".repeat(32);
+  const me = ownPubkey();
+
+  const said = (id: string, channel: string, created_at: number, fields: Partial<NostrEvent> = {}) =>
+    ev({ id, pubkey: ADA, kind: 9, created_at, content: `text of ${id}`, tags: [["h", channel]], ...fields });
+
+  function recentClient(held: { conversations: NostrEvent[]; messages: NostrEvent[]; edits?: NostrEvent[] }) {
+    const client = new BuzzClient("https://relay.test", SK);
+    const qSpy = vi.spyOn(client, "query").mockImplementation(async ([{ kinds = [], "#h": channels }]) => {
+      if (kinds.includes(39000)) return held.conversations;
+      if (kinds.includes(40003)) return held.edits ?? [];
+      if (kinds.includes(0)) return [profileEvent(ADA, '{"name":"Ada"}'), profileEvent(BO, '{"name":"Bo"}')];
+      if (channels) return held.messages.filter((event) => channels.includes(event.tags[0][1]));
+      return [];
+    });
+    const messageQueries = () => qSpy.mock.calls.filter(([[filter]]) => filter["#h"]).map(([[filter]]) => filter);
+    return { client, messageQueries };
+  }
+
+  it("lists conversations by their latest message, all from one query", async () => {
+    const { client, messageQueries } = recentClient({
+      conversations: [dmEvent("with-ada", [me, ADA]), dmEvent("with-bo", [me, BO])],
+      messages: [said("a1", "with-ada", 10), said("b1", "with-bo", 30, { pubkey: BO }), said("a2", "with-ada", 20)],
+    });
+    const { items, complete } = await client.listRecentConversations(12);
+    expect(items.map((item) => [item.name, item.lastMessage.id])).toEqual([
+      ["Bo", "b1"],
+      ["Ada", "a2"],
+    ]);
+    expect(items[0]).toEqual({
+      channelId: "with-bo",
+      participants: [BO],
+      name: "Bo",
+      lastMessage: {
+        id: "b1",
+        author: BO,
+        authorName: "Bo",
+        content: "text of b1",
+        createdAt: 30,
+        channelId: "with-bo",
+        replyCount: 0,
+      },
+      lastMessageIsMine: false,
+    });
+    expect(complete).toBe(true);
+    expect(messageQueries()).toEqual([{ kinds: [9, 40002], "#h": ["with-ada", "with-bo"], limit: 500 }]);
+  });
+
+  it("stops at the limit, and says when there are more", async () => {
+    const ids = ["c1", "c2", "c3"];
+    const { client } = recentClient({
+      conversations: ids.map((id) => dmEvent(id, [me, ADA])),
+      messages: ids.map((id, i) => said(`m${i}`, id, i)),
+    });
+    const two = await client.listRecentConversations(2);
+    expect(two.items.map((item) => item.channelId)).toEqual(["c3", "c2"]);
+    expect(two.complete).toBe(false);
+    expect((await client.listRecentConversations(3)).complete).toBe(true);
+  });
+
+  it("leaves out a conversation nobody has written in", async () => {
+    const { client } = recentClient({
+      conversations: [dmEvent("silent", [me, BO]), dmEvent("with-ada", [me, ADA])],
+      messages: [said("a1", "with-ada", 10)],
+    });
+    expect((await client.listRecentConversations(12)).items.map((item) => item.channelId)).toEqual(["with-ada"]);
+  });
+
+  it("marks a last message I wrote, and shows it as last edited", async () => {
+    const { client } = recentClient({
+      conversations: [dmEvent("with-ada", [me, ADA])],
+      messages: [said("a1", "with-ada", 10, { pubkey: me })],
+      edits: [ev({ id: "e1", kind: 40003, created_at: 20, content: "fixed", tags: [["e", "a1"]] })],
+    });
+    const [item] = (await client.listRecentConversations(12)).items;
+    expect(item.lastMessageIsMine).toBe(true);
+    expect(item.lastMessage.content).toBe("fixed");
+  });
+
+  it("asks for no more channels at once than the relay takes", async () => {
+    const ids = Array.from({ length: 129 }, (_, i) => `c${i}`);
+    const { client, messageQueries } = recentClient({
+      conversations: ids.map((id) => dmEvent(id, [me, ADA])),
+      messages: [said("first", "c0", 10), said("last", "c128", 20)],
+    });
+    expect((await client.listRecentConversations(12)).items.map((item) => item.channelId)).toEqual(["c128", "c0"]);
+    expect(messageQueries().map((filter) => filter["#h"]?.length)).toEqual([128, 1]);
+  });
+
+  it("ignores messages from elsewhere that a relay sends anyway", async () => {
+    const { client } = recentClient({ conversations: [dmEvent("with-ada", [me, ADA])], messages: [] });
+    const answer = vi.mocked(client.query).getMockImplementation()!;
+    vi.mocked(client.query).mockImplementation(async (filters) =>
+      filters[0]["#h"]
+        ? [said("other", "general", 30), said("lost", "", 20, { tags: [] }), said("a1", "with-ada", 10)]
+        : answer(filters),
+    );
+    const { items } = await client.listRecentConversations(12);
+    expect(items.map((item) => item.lastMessage.id)).toEqual(["a1"]);
+  });
+
+  it("says when it could not read every conversation", async () => {
+    const { client } = recentClient({ conversations: [], messages: [] });
+    vi.spyOn(client, "listDirectMessages").mockResolvedValue({ items: [], complete: false });
+    expect((await client.listRecentConversations(12)).complete).toBe(false);
+  });
+
+  it("asks for no messages without conversations", async () => {
+    const { client, messageQueries } = recentClient({ conversations: [], messages: [] });
+    expect(await client.listRecentConversations(12)).toEqual({ items: [], complete: true });
+    expect(messageQueries()).toEqual([]);
+  });
+});

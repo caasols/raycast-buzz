@@ -10,7 +10,12 @@ import { ComposeMessage } from "./components/compose-message";
 import { INCOMPLETE_EMPTY_DESCRIPTION, INCOMPLETE_SUBTITLE, incompleteToast } from "./lib/incomplete";
 import type { DirectMessage, Listing, Person } from "./lib/types";
 
-export default function Command() {
+/**
+ * `launchContext` is how a widget opens this command on one channel. It holds
+ * only the id: the name comes from the relay, so that a link made by somebody
+ * else cannot label a channel as a different one.
+ */
+export default function Command({ launchContext }: { launchContext?: { channelId?: string } }) {
   const [query, setQuery] = useState("");
   const { push } = useNavigation();
   // Which people already have a conversation being opened. openDirectMessage is
@@ -88,6 +93,17 @@ export default function Command() {
 
   if (error) {
     return <ErrorView error={error} />;
+  }
+
+  if (launchContext?.channelId) {
+    if (!data) return <List isLoading />;
+    const channel = data.channels.find(({ id }) => id === launchContext.channelId);
+    const conversation = data.conversations.find(({ channelId }) => channelId === launchContext.channelId);
+    const destination = conversation?.name ?? (channel && (channel.name || channel.id));
+    // One that is gone, or archived since, leaves the list to choose from.
+    if (destination) {
+      return <ComposeMessage client={data.client} channelId={launchContext.channelId} destination={destination} />;
+    }
   }
 
   return (
