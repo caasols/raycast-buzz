@@ -132,7 +132,7 @@ describe("Browse Unread Messages", () => {
     expect(showToast).toHaveBeenCalledExactlyOnceWith({
       style: Toast.Style.Failure,
       title: "Unread counts may be incomplete",
-      message: "There are more recent messages than this extension could read.",
+      message: "There are more messages than this extension could read.",
     });
   });
 
@@ -140,17 +140,25 @@ describe("Browse Unread Messages", () => {
     setUp([], { complete: false });
     const view = await emptyView("Nothing unread to show");
     expect(view.dataset.description).toBe(
-      "There are more recent messages than this extension could read, so something unread may be missing.",
+      "There are more messages than this extension could read, so something unread may be missing.",
     );
   });
 
-  it("says when some of your read positions could not be read", async () => {
+  it("does not say you are caught up when some of your read state could not be read", async () => {
+    setUp([], { readStateComplete: false });
+    const view = await emptyView("Nothing unread to show");
+    expect(view.dataset.description).toBe(
+      "Part of what Buzz stored about what you have read could not be opened, so something unread may be missing.",
+    );
+  });
+
+  it("says when some of your read state could not be read", async () => {
     setUp([unread("c1")], { readStateComplete: false });
     await rows();
-    expect(subtitles()).toEqual(["Counts may be too high", "Counts may be too high"]);
+    expect(subtitles()).toEqual(["Counts may be off", "Counts may be off"]);
     expect(showToast).toHaveBeenCalledExactlyOnceWith({
       style: Toast.Style.Failure,
-      title: "Unread counts may be too high",
+      title: "Unread counts may be off",
       message: "Part of what Buzz stored about what you have read could not be opened.",
     });
   });

@@ -119,7 +119,7 @@ In `Unread Messages`, the number beside a name is how many messages you haven't 
 | `5`     | Five unread messages                                                                  |
 | `@ 2`   | Two messages mention you. With no number after it, those are all your unread messages |
 | `5+`    | At least five, because there were more messages than the widget could read            |
-| `~5`    | Five or fewer, because some of your read marks didn't load                            |
+| `~5`    | Five, give or take, because some of what you've read in Buzz didn't load              |
 | A dot   | Nothing new, but you marked it as unread in Buzz                                      |
 
 Cards load again each time Raycast shows them, and every 10 minutes while it is hidden. If one can't reach your relay, it says why, and `Enter` tries again.

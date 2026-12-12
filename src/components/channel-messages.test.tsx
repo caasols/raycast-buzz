@@ -267,11 +267,15 @@ describe("ChannelMessages react action", () => {
     loadMore();
 
     await waitFor(() =>
-      expect(showToast).toHaveBeenCalledWith({
-        style: Toast.Style.Failure,
-        title: "Could not load older messages",
-        message: "Cannot reach relay at https://relay.test",
-      }),
+      expect(showToast).toHaveBeenCalledWith(
+        expect.objectContaining({
+          style: Toast.Style.Failure,
+          title: "Could not load older messages",
+          message: "Cannot reach relay at https://relay.test",
+          // What Raycast's own helper adds: a way to report the error.
+          primaryAction: expect.objectContaining({ title: "Copy Logs" }),
+        }),
+      ),
     );
     expect(screen.getAllByTestId("list-item").map((item) => item.dataset.title)).toEqual(["new"]);
     expect(screen.queryByTestId("empty-view")).toBeNull();

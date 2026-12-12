@@ -26,6 +26,18 @@ describe("ComposeMessage", () => {
   it("names the destination it will send to", () => {
     render(<ComposeMessage client={fakeClient()} channelId="chan-1" destination="general" />);
     expect(screen.getByTestId("form-description").textContent).toContain("general");
+    expect(screen.getByTestId("form")).not.toHaveAttribute("data-navigation-title");
+  });
+
+  it("takes a title where it is opened from a list", () => {
+    render(
+      <ComposeMessage
+        client={fakeClient()}
+        channelId="chan-1"
+        destination="general"
+        navigationTitle="Message general"
+      />,
+    );
     expect(screen.getByTestId("form")).toHaveAttribute("data-navigation-title", "Message general");
   });
 

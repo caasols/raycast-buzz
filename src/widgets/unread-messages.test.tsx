@@ -67,21 +67,27 @@ describe("Unread Messages widget", () => {
       "2 mentions | At least 2 unread",
     ],
     [
-      "the total anyway when it may be too high",
+      "the total anyway when my read state may be off",
       { count: 2, mentions: 2 },
       { readStateComplete: false },
       "AtSymbol:2 ~2",
-      "2 mentions | Up to 2 unread",
+      "2 mentions | 2 unread, but the count may be off",
     ],
     ["a channel only marked unread", { count: 0, marked: true, latestAt: undefined }, {}, "Dot", "Marked unread"],
     ["a count that may be too low", { count: 5 }, { complete: false }, "5+", "At least 5 unread"],
-    ["a count that may be too high", { count: 5 }, { readStateComplete: false }, "~5", "Up to 5 unread"],
     [
-      "a count that may be either, as too low",
+      "a count that may be too high or too low",
+      { count: 5 },
+      { readStateComplete: false },
+      "~5",
+      "5 unread, but the count may be off",
+    ],
+    [
+      "no lower bound when the read state is missing a part too",
       { count: 5 },
       { complete: false, readStateComplete: false },
-      "5+",
-      "At least 5 unread",
+      "~5",
+      "5 unread, but the count may be off",
     ],
   ])("shows %s", async (_what, fields, listing, accessories, tooltips) => {
     await setUp([unread("c1", fields)], listing);
@@ -119,5 +125,11 @@ describe("Unread Messages widget", () => {
     await setUp([], { complete: false });
     expect(empty().title).toBe("Nothing unread to show");
     expect(empty().subtitle).toBe("There were more messages than this widget could read");
+  });
+
+  it("does not say so when some of my read state could not be read", async () => {
+    await setUp([], { readStateComplete: false });
+    expect(empty().title).toBe("Nothing unread to show");
+    expect(empty().subtitle).toBe("Part of what you have read in Buzz could not be opened");
   });
 });

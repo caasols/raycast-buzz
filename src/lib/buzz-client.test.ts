@@ -2614,6 +2614,24 @@ describe("BuzzClient.listUnread", () => {
     expect(asking(queries, 9)).toHaveLength(4);
   });
 
+  it.each([
+    [499, true],
+    [500, false],
+  ])("after finding %i of my own replies, its count being whole is %s", async (count, complete) => {
+    // One answer holds 500. A thread I answered often enough to fill it pushes
+    // out my older answer in "quiet", whose new reply is then not counted.
+    const { client } = relay([
+      ...channel("chan", "General"),
+      ...Array.from({ length: count - 1 }, (_, i) =>
+        reply("chan", "busy", { pubkey: me, created_at: NOW - 40 * DAY - i }),
+      ),
+      reply("chan", "quiet", { pubkey: me, created_at: NOW - 60 * DAY }),
+      reply("chan", "busy"),
+      reply("chan", "quiet"),
+    ]);
+    expect((await client.listUnread()).complete).toBe(complete);
+  });
+
   it("says so when some of my read state could not be read", async () => {
     const { client } = relay([...channel("chan", "General"), message("chan"), record("read-state:2", { v: 9 })]);
     expect(await client.listUnread()).toMatchObject({ complete: true, readStateComplete: false });

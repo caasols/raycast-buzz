@@ -93,6 +93,8 @@ describe("Send Message opened from a widget", () => {
     mocks.getClient.mockReturnValue(client);
     render(<Command launchContext={{ channelId }} />);
     expect((await waitFor(() => screen.getByTestId("form-description"))).textContent).toBe(to);
+    // Raycast shows the command's own title on its first screen.
+    expect(screen.getByTestId("form")).not.toHaveAttribute("data-navigation-title");
     typeMessage("hello");
     fireEvent.click(screen.getByTestId("submit"));
     await waitFor(() => expect(client.sendMessage).toHaveBeenCalledExactlyOnceWith(channelId, "hello"));
@@ -227,6 +229,18 @@ describe("Send Message", () => {
     const view = push.mock.calls[0][0];
     expect(view.props.channelId).toBe("opened-chan");
     expect(view.props.destination).toBe("Bo");
+    expect(view.props.navigationTitle).toBe("Message Bo");
+  });
+
+  it.each([
+    ["general", "Message general"],
+    ["Ada", "Message Ada"],
+  ])("titles the form for %s after its destination", async (row, title) => {
+    mocks.getClient.mockReturnValue(fakeClient());
+    render(<Command />);
+    await loaded();
+    act(row, "Write Message");
+    expect(screen.getByTestId("form")).toHaveAttribute("data-navigation-title", title);
   });
 
   it("opens one conversation when Write Message is fired twice before the first resolves", async () => {
