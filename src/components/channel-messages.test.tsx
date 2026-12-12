@@ -17,6 +17,7 @@ function message(partial: Partial<Message>): Message {
   return {
     id: "m1",
     author: "abcdef0123456789",
+    authorName: "Ada",
     content: "hello",
     createdAt: 1700000000,
     channelId: "chan-1",
@@ -55,7 +56,7 @@ describe("ChannelMessages", () => {
     await waitFor(() => expect(client.getMessages).toHaveBeenCalledWith("chan-1"));
   });
 
-  it("renders each message with a truncated author as the subtitle", async () => {
+  it("renders each message with the sender's name as the subtitle", async () => {
     const client = fakeClient({
       getMessages: vi.fn(async () =>
         result([message({ id: "m1", content: "first" }), message({ id: "m2", content: "second" })]),
@@ -65,8 +66,7 @@ describe("ChannelMessages", () => {
     const rendered = await items();
     expect(rendered).toHaveLength(2);
     expect(rendered[0]).toHaveAttribute("data-title", "first");
-    // The author is shortened to 8 characters for display.
-    expect(rendered[0]).toHaveAttribute("data-subtitle", "abcdef01");
+    expect(rendered[0]).toHaveAttribute("data-subtitle", "Ada");
   });
 
   it("falls back to a placeholder title for an empty message body", async () => {
@@ -121,9 +121,7 @@ describe("ChannelMessages", () => {
       .getAllByTestId("action")
       .find((b) => b.dataset.title === "Open in Buzz");
     expect(open).toBeDefined();
-    // Anchored to a message id that cannot exist; Buzz falls back to opening
-    // the channel itself, per buildChannelLink.
-    expect(open).toHaveAttribute("data-target", `buzz://message?channel=chan-1&id=${"0".repeat(64)}`);
+    expect(open).toHaveAttribute("data-target", "buzz://channel/chan-1");
   });
 
   it("titles the view with the channel name", async () => {

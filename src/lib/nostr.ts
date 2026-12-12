@@ -1,5 +1,6 @@
 import { finalizeEvent, getPublicKey } from "nostr-tools/pure";
 import * as nip19 from "nostr-tools/nip19";
+import * as nip44 from "nostr-tools/nip44";
 import { createHash, randomUUID } from "node:crypto";
 import type { EventTemplate, NostrEvent } from "./types";
 
@@ -43,6 +44,15 @@ export function getPublicKeyHex(sk: Uint8Array): string {
  */
 export function signEvent(template: EventTemplate, sk: Uint8Array): NostrEvent {
   return finalizeEvent(template, sk) as NostrEvent;
+}
+
+/**
+ * Open NIP-44 content this key encrypted to itself, which is how Buzz stores
+ * private state such as read positions. Throws when it was not sealed by this
+ * key or has been altered.
+ */
+export function decryptFromSelf(content: string, sk: Uint8Array): string {
+  return nip44.decrypt(content, nip44.getConversationKey(sk, getPublicKey(sk)));
 }
 
 /**

@@ -1,5 +1,5 @@
 import { describe, it, expect } from "vitest";
-import { buildMessageLink, buildChannelLink, ANCHORLESS_MESSAGE_ID } from "./buzz-link";
+import { buildMessageLink, buildChannelLink } from "./buzz-link";
 
 const CHANNEL = "23e68814-4859-4f93-966e-ba0a6366f3c5";
 const MESSAGE = "a".repeat(64);
@@ -27,22 +27,16 @@ describe("buildMessageLink", () => {
   });
 });
 
-describe("ANCHORLESS_MESSAGE_ID", () => {
-  it("is a syntactically valid event id that cannot exist", () => {
-    expect(ANCHORLESS_MESSAGE_ID).toMatch(/^0{64}$/);
-  });
-});
-
 describe("buildChannelLink", () => {
-  it("links to the channel using the anchorless sentinel", () => {
-    expect(buildChannelLink(CHANNEL)).toBe(`buzz://message?channel=${CHANNEL}&id=${ANCHORLESS_MESSAGE_ID}`);
+  it("builds the channel link Buzz's own Copy Link action builds", () => {
+    expect(buildChannelLink(CHANNEL)).toBe(`buzz://channel/${CHANNEL}`);
   });
 
-  it("is exactly buildMessageLink with the sentinel", () => {
-    expect(buildChannelLink(CHANNEL)).toBe(buildMessageLink(CHANNEL, ANCHORLESS_MESSAGE_ID));
+  it("percent-encodes an id, so it cannot add a path segment or a query", () => {
+    expect(buildChannelLink("a/b?c")).toBe("buzz://channel/a%2Fb%3Fc");
   });
 
   it("throws when the channel id is empty", () => {
-    expect(() => buildChannelLink("")).toThrow(/channelId is required/);
+    expect(() => buildChannelLink("")).toThrow(/^buildChannelLink: channelId is required$/);
   });
 });

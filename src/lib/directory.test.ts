@@ -96,12 +96,34 @@ describe("newestPerAuthor", () => {
 });
 
 describe("searchPeople", () => {
-  it("issues a NIP-50 search over kind:0 and maps the results", async () => {
+  /** A relay without the name search, so that everything goes through `query`. */
+  const searchProfiles = async () => undefined;
+
+  it("uses the relay's name search when it has one", async () => {
+    const query = vi.fn(async () => []);
+    const byName = vi.fn(async () => [
+      event({ pubkey: "11".repeat(32), content: '{"display_name":"Ada"}' }),
+      event({ pubkey: "22".repeat(32), content: '{"name":"adaline"}' }),
+    ]);
+    const people = await searchPeople({ query, searchProfiles: byName }, " ada ", 5);
+
+    expect(byName).toHaveBeenCalledWith("ada", 5);
+    expect(people.map((person) => person.name)).toEqual(["Ada", "adaline"]);
+    expect(query).not.toHaveBeenCalled();
+  });
+
+  it("believes the name search when it finds nobody", async () => {
+    const query = vi.fn(async () => [event()]);
+    expect(await searchPeople({ query, searchProfiles: async () => [] }, "ada")).toEqual([]);
+    expect(query).not.toHaveBeenCalled();
+  });
+
+  it("falls back to a NIP-50 search over kind:0 and maps the results", async () => {
     const query = vi.fn(async () => [
       event({ pubkey: "11".repeat(32), content: '{"display_name":"Ada"}' }),
       event({ pubkey: "22".repeat(32), content: '{"name":"bot"}' }),
     ]);
-    const people = await searchPeople({ query }, "ad");
+    const people = await searchPeople({ query, searchProfiles }, "ad");
 
     expect(query).toHaveBeenCalledWith([{ kinds: [0], search: "ad", limit: 20 }]);
     expect(people).toEqual([
@@ -112,20 +134,20 @@ describe("searchPeople", () => {
 
   it("trims the query before searching", async () => {
     const query = vi.fn(async () => []);
-    await searchPeople({ query }, "  ada  ");
+    await searchPeople({ query, searchProfiles }, "  ada  ");
     expect(query).toHaveBeenCalledWith([{ kinds: [0], search: "ada", limit: 20 }]);
   });
 
   it("honours an explicit limit", async () => {
     const query = vi.fn(async () => []);
-    await searchPeople({ query }, "ada", 5);
+    await searchPeople({ query, searchProfiles }, "ada", 5);
     expect(query).toHaveBeenCalledWith([{ kinds: [0], search: "ada", limit: 5 }]);
   });
 
   it("does not query at all for an empty or blank query", async () => {
     const query = vi.fn(async () => [event()]);
-    expect(await searchPeople({ query }, "")).toEqual([]);
-    expect(await searchPeople({ query }, "   ")).toEqual([]);
+    expect(await searchPeople({ query, searchProfiles }, "")).toEqual([]);
+    expect(await searchPeople({ query, searchProfiles }, "   ")).toEqual([]);
     expect(query).not.toHaveBeenCalled();
   });
 
@@ -134,7 +156,7 @@ describe("searchPeople", () => {
       event({ pubkey: "33".repeat(32), created_at: 10, content: '{"name":"old-name"}' }),
       event({ pubkey: "33".repeat(32), created_at: 20, content: '{"name":"new-name"}' }),
     ]);
-    const people = await searchPeople({ query }, "name");
+    const people = await searchPeople({ query, searchProfiles }, "name");
     expect(people).toEqual([{ pubkey: "33".repeat(32), name: "new-name" }]);
   });
 });

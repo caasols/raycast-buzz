@@ -1,6 +1,13 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
 import { createHash } from "node:crypto";
-import { BuzzClient, RelayError, __resetReplaceableClock, __nextReplaceableCreatedAt } from "./buzz-client";
+import * as nip44 from "nostr-tools/nip44";
+import {
+  BuzzClient,
+  RelayError,
+  __resetProfileSearch,
+  __resetReplaceableClock,
+  __nextReplaceableCreatedAt,
+} from "./buzz-client";
 import { parseSecretKey, signEvent, getPublicKeyHex } from "./nostr";
 import type { Filter, NostrEvent } from "./types";
 
@@ -513,8 +520,7 @@ describe("BuzzClient paging over the shared kind:39000 space", () => {
 
     const dms = (await client.listDirectMessages()).items;
 
-    // Two paging calls over kind 39000, then the profile lookup for the name.
-    expect(q).toHaveBeenCalledTimes(3);
+    expect(q.mock.calls.filter(([[filter]]) => filter.kinds?.includes(39000))).toHaveLength(2);
     expect(dms.map((d) => d.channelId)).toEqual(["chan-dm"]);
   });
 });
@@ -592,6 +598,18 @@ describe("BuzzClient.listChannels", () => {
     expect(channels.map((c) => c.id)).toEqual(["normal-channel"]);
   });
 
+  it("leaves out an archived channel and keeps one that was unarchived", async () => {
+    const client = new BuzzClient("https://relay.test", SK);
+    const channel = (id: string, ...extra: string[][]) =>
+      ev({ kind: 39000, tags: [["d", id], ["name", id], ...extra] });
+    vi.spyOn(client, "query").mockResolvedValue([
+      channel("open"),
+      channel("archived", ["archived", "true"]),
+      channel("unarchived", ["archived", "false"]),
+    ]);
+    expect((await client.listChannels()).items.map((c) => c.id)).toEqual(["open", "unarchived"]);
+  });
+
   it("keeps a channel whose t tag is an ordinary topic rather than dm", async () => {
     const client = new BuzzClient("https://relay.test", SK);
     // The DM test above only proves the tag NAME is read. Without checking the
@@ -651,7 +669,7 @@ describe("BuzzClient.listChannels", () => {
 });
 
 describe("BuzzClient.getMessages", () => {
-  it("builds a kind:9 #h filter with an over-fetched limit and returns newest-first", async () => {
+  it("asks for chat and agent messages by #h with an over-fetched limit and returns newest-first", async () => {
     const client = new BuzzClient("https://relay.test", SK);
     const qSpy = vi
       .spyOn(client, "query")
@@ -660,7 +678,7 @@ describe("BuzzClient.getMessages", () => {
         ev({ id: "new", pubkey: "b", created_at: 200, kind: 9, tags: [["h", "chan"]], content: "new" }),
       ]);
     const { messages: msgs } = await client.getMessages("chan", 10);
-    expect(qSpy).toHaveBeenCalledWith([{ kinds: [9], "#h": ["chan"], limit: 40 }]);
+    expect(qSpy).toHaveBeenCalledWith([{ kinds: [9, 40002], "#h": ["chan"], limit: 40 }]);
     expect(msgs.map((m) => m.content)).toEqual(["new", "old"]);
     expect(msgs[0]).toMatchObject({ id: "new", author: "b", channelId: "chan", createdAt: 200, replyCount: 0 });
   });
@@ -669,7 +687,7 @@ describe("BuzzClient.getMessages", () => {
     const client = new BuzzClient("https://relay.test", SK);
     const qSpy = vi.spyOn(client, "query").mockResolvedValue([]);
     await client.getMessages("chan");
-    expect(qSpy).toHaveBeenCalledWith([{ kinds: [9], "#h": ["chan"], limit: 200 }]);
+    expect(qSpy).toHaveBeenCalledWith([{ kinds: [9, 40002], "#h": ["chan"], limit: 200 }]);
   });
 });
 
@@ -770,7 +788,7 @@ describe("BuzzClient.getMessages thread collapsing", () => {
     const client = new BuzzClient("https://relay.test", SK);
     const qSpy = vi.spyOn(client, "query").mockResolvedValue([]);
     await client.getMessages("chan", 400);
-    expect(qSpy.mock.calls[0][0][0].limit).toBe(500);
+    expect(qSpy.mock.calls.map(([[filter]]) => filter.limit)).toEqual([200, 500]);
   });
 
   it("trims the collapsed result back to the requested limit", async () => {
@@ -847,12 +865,309 @@ describe("BuzzClient.getMessages thread collapsing", () => {
   });
 });
 
+describe("BuzzClient.getMessages from a relay that pages by conversation", () => {
+  const BOUNDS = ev({ id: "bounds", kind: 39006, tags: [["h", "chan"]], content: '{"has_more":false}' });
+
+  function root(id: string, created_at = 10) {
+    return ev({ id, pubkey: "ad".repeat(32), kind: 9, created_at, content: id, tags: [["h", "chan"]] });
+  }
+
+  function summary(rootId: string, content: string) {
+    return ev({
+      id: `summary-${rootId}`,
+      kind: 39005,
+      content,
+      tags: [
+        ["e", rootId],
+        ["d", rootId],
+        ["h", "chan"],
+      ],
+    });
+  }
+
+  /** A client over a relay whose channel window holds these events. */
+  function windowClient(events: NostrEvent[], profiles: NostrEvent[] = []) {
+    const client = new BuzzClient("https://relay.test", SK);
+    const qSpy = vi
+      .spyOn(client, "query")
+      .mockImplementation(async ([filter]) => (filter.kinds?.includes(0) ? profiles : [...events, BOUNDS]));
+    return { client, qSpy };
+  }
+
+  it("asks for the latest conversations with their reply totals and edits, and for nothing else but names", async () => {
+    const { client, qSpy } = windowClient([root("m1")]);
+    await client.getMessages("chan");
+    expect(qSpy.mock.calls.map(([filters]) => filters)).toEqual([
+      [
+        {
+          kinds: [9, 40002],
+          "#h": ["chan"],
+          limit: 50,
+          top_level: true,
+          include_summaries: true,
+          include_aux: true,
+        },
+      ],
+      [{ kinds: [0], authors: ["ad".repeat(32)] }],
+    ]);
+  });
+
+  it("asks for no more conversations than the relay's window holds", async () => {
+    const { client, qSpy } = windowClient([]);
+    await client.getMessages("chan", 400);
+    expect(qSpy.mock.calls[0][0][0].limit).toBe(200);
+  });
+
+  it("shows the whole thread's reply total, not just the direct replies", async () => {
+    const { client } = windowClient([
+      root("m2", 20),
+      root("m1", 10),
+      summary("m1", '{"reply_count":3,"descendant_count":57}'),
+    ]);
+    const { messages, fetchedCount } = await client.getMessages("chan");
+    expect(messages.map((m) => [m.id, m.replyCount])).toEqual([
+      ["m2", 0],
+      ["m1", 57],
+    ]);
+    expect(fetchedCount).toBe(2);
+  });
+
+  it.each([
+    ["no thread total", '{"reply_count":3}', 3],
+    ["a thread total that is not a number", '{"reply_count":3,"descendant_count":"57"}', 3],
+    ["a negative thread total", '{"reply_count":3,"descendant_count":-1}', 3],
+    ["a fractional thread total", '{"reply_count":3,"descendant_count":1.5}', 3],
+    ["a thread total of zero", '{"reply_count":3,"descendant_count":0}', 0],
+    ["no total at all", "{}", 0],
+    ["JSON null", "null", 0],
+    ["something that is not JSON", "oops", 0],
+  ])("copes with a summary carrying %s", async (_case, content, expected) => {
+    const { client } = windowClient([root("m1"), summary("m1", content)]);
+    expect((await client.getMessages("chan")).messages[0].replyCount).toBe(expected);
+  });
+
+  it("applies the edits that came along, and takes nothing else for a message or a reply total", async () => {
+    const { client } = windowClient([
+      root("m1"),
+      ev({ id: "edit", kind: 40003, created_at: 20, content: "fixed", tags: [["e", "m1"]] }),
+      summary("m1", '{"descendant_count":4}'),
+      ev({ id: "like", kind: 7, created_at: 21, content: "+", tags: [["e", "m1"]] }),
+      ev({ id: "deletion", kind: 5, created_at: 22, tags: [["e", "like"]] }),
+    ]);
+    expect((await client.getMessages("chan")).messages.map((m) => [m.id, m.content, m.replyCount])).toEqual([
+      ["m1", "fixed", 4],
+    ]);
+  });
+
+  it("lists an event the relay echoed twice once, newest first", async () => {
+    const { client } = windowClient([root("m1", 10), root("m2", 20), root("m1", 10)]);
+    const { messages, fetchedCount } = await client.getMessages("chan");
+    expect(messages.map((m) => m.id)).toEqual(["m2", "m1"]);
+    expect(fetchedCount).toBe(2);
+  });
+});
+
+describe("BuzzClient sender names", () => {
+  const ADA = "ad".repeat(32);
+  const BO = "b0".repeat(32);
+
+  function namesClient(messages: NostrEvent[], profiles: () => NostrEvent[]) {
+    const client = new BuzzClient("https://relay.test", SK);
+    const qSpy = vi.spyOn(client, "query").mockImplementation(async ([filter]) => {
+      if (filter.kinds?.includes(0)) return profiles();
+      return filter.kinds?.includes(40003) ? [] : messages;
+    });
+    return { client, qSpy };
+  }
+
+  const said = (id: string, pubkey: string) =>
+    ev({ id, pubkey, kind: 9, created_at: 10, content: id, tags: [["h", "chan"]] });
+
+  const lists: [string, (client: BuzzClient) => Promise<{ author: string; authorName: string }[]>][] = [
+    ["getMessages", async (client) => (await client.getMessages("chan")).messages],
+    ["searchMessages", (client) => client.searchMessages("hello")],
+  ];
+
+  it.each(lists)("%s names the sender, or shortens the key of somebody with no name", async (_name, list) => {
+    const { client, qSpy } = namesClient([said("m1", ADA), said("m2", BO), said("m3", ADA)], () => [
+      profileEvent(ADA, '{"name":"Ada"}'),
+    ]);
+    expect((await list(client)).map((m) => [m.author, m.authorName])).toEqual([
+      [ADA, "Ada"],
+      [BO, "b0b0b0b0"],
+      [ADA, "Ada"],
+    ]);
+    expect(qSpy).toHaveBeenCalledWith([{ kinds: [0], authors: [ADA, BO] }]);
+  });
+
+  it.each(lists)("%s still lists the messages when the names cannot be read", async (_name, list) => {
+    const { client } = namesClient([said("m1", ADA)], () => {
+      throw new RelayError("Cannot reach relay");
+    });
+    expect((await list(client)).map((m) => m.authorName)).toEqual(["adadadad"]);
+  });
+});
+
 describe("BuzzClient message mapping", () => {
   it("maps a message with no h tag to an empty channel id", async () => {
     const client = new BuzzClient("https://relay.test", SK);
     vi.spyOn(client, "query").mockResolvedValue([ev({ id: "m", pubkey: "a", created_at: 1, kind: 9, content: "x" })]);
     const { messages: msgs } = await client.getMessages("chan");
     expect(msgs[0].channelId).toBe("");
+  });
+
+  async function shownText(kind: number, content: string) {
+    const client = new BuzzClient("https://relay.test", SK);
+    vi.spyOn(client, "query").mockResolvedValue([ev({ id: "m", pubkey: "a", created_at: 1, kind, content })]);
+    return (await client.getMessages("chan")).messages[0].content;
+  }
+
+  it("shows the text inside an agent message's JSON envelope", async () => {
+    expect(await shownText(40002, '{"content":"Build finished","model":"x"}')).toBe("Build finished");
+  });
+
+  it.each([
+    ["plain text", "Build finished"],
+    ["an envelope with no text", '{"model":"x"}'],
+    ["an envelope whose text is not a string", '{"content":7}'],
+    ["JSON null", "null"],
+  ])("shows an agent message's content as it is when it is %s", async (_case, content) => {
+    expect(await shownText(40002, content)).toBe(content);
+  });
+
+  it("does not unwrap JSON somebody typed into an ordinary message", async () => {
+    expect(await shownText(9, '{"content":"hello"}')).toBe('{"content":"hello"}');
+  });
+});
+
+describe("BuzzClient edited messages", () => {
+  const ADA = "aa".repeat(32);
+
+  function edit(target: string, content: string, created_at: number, id = `edit-${created_at}`) {
+    return ev({
+      id,
+      pubkey: ADA,
+      kind: 40003,
+      created_at,
+      content,
+      tags: [
+        ["h", "chan"],
+        ["e", target],
+      ],
+    });
+  }
+
+  function message(id: string, content: string, fields: Partial<NostrEvent> = {}) {
+    return ev({ id, pubkey: ADA, kind: 9, created_at: 10, content, tags: [["h", "chan"]], ...fields });
+  }
+
+  /** A client over a relay that holds these messages and these edits. */
+  function editedClient(messages: NostrEvent[], edits: NostrEvent[]) {
+    const client = new BuzzClient("https://relay.test", SK);
+    const qSpy = vi
+      .spyOn(client, "query")
+      .mockImplementation(async ([filter]) => (filter.kinds?.includes(40003) ? edits : messages));
+    return { client, qSpy };
+  }
+
+  function editQueries(qSpy: ReturnType<typeof editedClient>["qSpy"]) {
+    return qSpy.mock.calls.map(([filters]) => filters).filter(([filter]) => filter.kinds?.includes(40003));
+  }
+
+  it("shows a channel message as it was last edited", async () => {
+    const { client } = editedClient([message("m1", "helo")], [edit("m1", "hello", 20)]);
+    expect((await client.getMessages("chan")).messages.map((m) => m.content)).toEqual(["hello"]);
+  });
+
+  it("shows a search hit as it was last edited", async () => {
+    const { client } = editedClient([message("m1", "helo")], [edit("m1", "hello", 20)]);
+    expect((await client.searchMessages("hello")).map((m) => m.content)).toEqual(["hello"]);
+  });
+
+  it("leaves the messages nobody edited alone", async () => {
+    const { client } = editedClient(
+      [message("m1", "first", { created_at: 12 }), message("m2", "second")],
+      [edit("m2", "second, fixed", 20)],
+    );
+    expect((await client.getMessages("chan")).messages.map((m) => m.content)).toEqual(["first", "second, fixed"]);
+  });
+
+  it.each([
+    ["oldest first", [20, 30]],
+    ["newest first", [30, 20]],
+  ])("uses the newest of several edits, given %s", async (_order, times) => {
+    const { client } = editedClient(
+      [message("m1", "v0")],
+      times.map((at) => edit("m1", `edited at ${at}`, at)),
+    );
+    expect((await client.getMessages("chan")).messages[0].content).toBe("edited at 30");
+  });
+
+  it.each([
+    ["lowest id first", ["edit-a", "edit-b"]],
+    ["lowest id last", ["edit-b", "edit-a"]],
+  ])("settles two edits in the same second on the lowest id, as Buzz does, given %s", async (_order, ids) => {
+    const { client } = editedClient(
+      [message("m1", "v0")],
+      ids.map((id) => edit("m1", id, 20, id)),
+    );
+    expect((await client.getMessages("chan")).messages[0].content).toBe("edit-a");
+  });
+
+  it("shows the text inside the envelope of an edited agent message", async () => {
+    const { client } = editedClient(
+      [message("m1", '{"content":"v0"}', { kind: 40002 })],
+      [edit("m1", '{"content":"v1"}', 20)],
+    );
+    expect((await client.getMessages("chan")).messages[0].content).toBe("v1");
+  });
+
+  it("keeps the message's own author and time", async () => {
+    const { client } = editedClient([message("m1", "helo")], [edit("m1", "hello", 20)]);
+    expect((await client.getMessages("chan")).messages[0]).toMatchObject({ id: "m1", author: ADA, createdAt: 10 });
+  });
+
+  it("asks once for the edits of the messages it will show, and of no others", async () => {
+    const reply = message("r1", "a reply", {
+      created_at: 99,
+      tags: [
+        ["h", "chan"],
+        ["e", "m1", "", "reply"],
+      ],
+    });
+    const { client, qSpy } = editedClient(
+      [message("m1", "a", { created_at: 30 }), message("m2", "b", { created_at: 20 }), message("m3", "c"), reply],
+      [],
+    );
+    await client.getMessages("chan", 2);
+    expect(editQueries(qSpy)).toEqual([[{ kinds: [40003], "#e": ["m1", "m2"], limit: 500 }]]);
+  });
+
+  it("does not take a reply for an edit when the relay ignores the kinds filter", async () => {
+    const reply = message("r1", "a reply", {
+      created_at: 99,
+      tags: [
+        ["h", "chan"],
+        ["e", "m1", "", "reply"],
+      ],
+    });
+    const { client } = editedClient([message("m1", "the question")], [reply]);
+    expect((await client.getMessages("chan")).messages[0].content).toBe("the question");
+  });
+
+  it("asks for no edits when there are no messages", async () => {
+    const { client, qSpy } = editedClient([], []);
+    await client.getMessages("chan");
+    expect(editQueries(qSpy)).toEqual([]);
+  });
+
+  it("reports a failed edits query rather than showing text that may be out of date", async () => {
+    const client = new BuzzClient("https://relay.test", SK);
+    vi.spyOn(client, "query").mockImplementation(async ([filter]) => {
+      if (filter.kinds?.includes(40003)) throw new RelayError("Cannot reach relay");
+      return [message("m1", "helo")];
+    });
+    await expect(client.getMessages("chan")).rejects.toThrow("Cannot reach relay");
   });
 });
 
@@ -861,7 +1176,7 @@ describe("BuzzClient.searchMessages", () => {
     const client = new BuzzClient("https://relay.test", SK);
     const qSpy = vi.spyOn(client, "query").mockResolvedValue([]);
     await client.searchMessages("hello");
-    expect(qSpy).toHaveBeenCalledWith([{ search: "hello", kinds: [9], limit: 50 }]);
+    expect(qSpy).toHaveBeenCalledWith([{ search: "hello", kinds: [9, 40002], limit: 50 }]);
   });
 
   it("builds a NIP-50 search filter and maps results", async () => {
@@ -872,8 +1187,16 @@ describe("BuzzClient.searchMessages", () => {
         ev({ id: "m", pubkey: "a", created_at: 5, kind: 9, tags: [["h", "chan"]], content: "hello world" }),
       ]);
     const msgs = await client.searchMessages("hello", { limit: 25 });
-    expect(qSpy).toHaveBeenCalledWith([{ search: "hello", kinds: [9], limit: 25 }]);
+    expect(qSpy).toHaveBeenCalledWith([{ search: "hello", kinds: [9, 40002], limit: 25 }]);
     expect(msgs[0]).toMatchObject({ content: "hello world", channelId: "chan" });
+  });
+
+  it("shows the text inside an agent message's JSON envelope", async () => {
+    const client = new BuzzClient("https://relay.test", SK);
+    vi.spyOn(client, "query").mockResolvedValue([
+      ev({ id: "m", pubkey: "a", created_at: 5, kind: 40002, content: '{"content":"hello from an agent"}' }),
+    ]);
+    expect((await client.searchMessages("hello"))[0].content).toBe("hello from an agent");
   });
 
   it("returns hits newest first whatever order the relay used", async () => {
@@ -961,6 +1284,43 @@ describe("BuzzClient write helpers", () => {
     const published = pSpy.mock.calls[0][0];
     expect(published.content).toBe("heads down");
     expect(published.tags).toContainEqual(["emoji", "\u{1F9E0}"]);
+  });
+
+  it("publishes a status of exactly 100 characters", async () => {
+    const { client, pSpy } = writeClient();
+    await client.setStatus(`  ${"x".repeat(100)}  `);
+    expect(pSpy.mock.calls[0][0].content).toBe("x".repeat(100));
+  });
+
+  it("refuses a status Buzz would not show, without publishing it", async () => {
+    const { client, pSpy } = writeClient();
+    const err = await rejection(client.setStatus("x".repeat(101)));
+    expect(err.message).toBe("Keep your status to one line of 100 characters or fewer");
+    expect(pSpy).not.toHaveBeenCalled();
+  });
+
+  it("says when a status ends in an expiration tag", async () => {
+    const { client, pSpy } = writeClient();
+    const expiresAt = Math.floor(Date.now() / 1000) + 3600;
+    await client.setStatus("lunch", undefined, expiresAt);
+    expect(pSpy.mock.calls[0][0].tags).toEqual([
+      ["d", "general"],
+      ["expiration", String(expiresAt)],
+    ]);
+  });
+
+  it("refuses a status that would already be over, without publishing it", async () => {
+    vi.useFakeTimers({ now: 1_800_000_000_000, toFake: ["Date"] });
+    try {
+      const { client, pSpy } = writeClient();
+      const error = await rejection(client.setStatus("lunch", undefined, 1_800_000_000));
+      expect(error.message).toBe("Choose a time in the future");
+      expect(pSpy).not.toHaveBeenCalled();
+      await client.setStatus("lunch", undefined, 1_800_000_001);
+      expect(pSpy).toHaveBeenCalledTimes(1);
+    } finally {
+      vi.useRealTimers();
+    }
   });
 
   it("clearStatus publishes empty content with no emoji tag", async () => {
@@ -1091,6 +1451,64 @@ describe("BuzzClient.getStatus", () => {
       ev({ kind: 30315, created_at: 10, content: "old", tags: [["d", "general"]] }),
     ]);
     expect(await client.getStatus()).toEqual({ text: "new", emoji: "" });
+  });
+
+  describe("with an expiration", () => {
+    const NOW = 1_800_000_000;
+    beforeEach(() => {
+      vi.useFakeTimers();
+      vi.setSystemTime(NOW * 1000);
+    });
+    afterEach(() => vi.useRealTimers());
+
+    async function statusExpiring(expiration: string) {
+      const client = new BuzzClient("https://relay.test", SK);
+      vi.spyOn(client, "query").mockResolvedValue([
+        ev({
+          kind: 30315,
+          created_at: 10,
+          content: "lunch",
+          tags: [
+            ["d", "general"],
+            ["expiration", expiration],
+          ],
+        }),
+      ]);
+      return client.getStatus();
+    }
+
+    it("reads a status that has expired as no status", async () => {
+      expect(await statusExpiring(String(NOW - 1))).toBeNull();
+    });
+
+    it("reads a status as expired from the very second it expires", async () => {
+      expect(await statusExpiring(String(NOW))).toBeNull();
+    });
+
+    it("keeps a status that expires later", async () => {
+      expect(await statusExpiring(String(NOW + 1))).toEqual({ text: "lunch", emoji: "", expiresAt: NOW + 1 });
+    });
+
+    it("ignores an expiration that is not a number", async () => {
+      expect(await statusExpiring("tomorrow")).toStrictEqual({ text: "lunch", emoji: "" });
+    });
+  });
+
+  it("does not fall back to an older status when the newest has expired", async () => {
+    const client = new BuzzClient("https://relay.test", SK);
+    vi.spyOn(client, "query").mockResolvedValue([
+      ev({ kind: 30315, created_at: 10, content: "old", tags: [["d", "general"]] }),
+      ev({
+        kind: 30315,
+        created_at: 99,
+        content: "lunch",
+        tags: [
+          ["d", "general"],
+          ["expiration", "100"],
+        ],
+      }),
+    ]);
+    expect(await client.getStatus()).toBeNull();
   });
 
   it("reads the real emoji tag past a valueless one", async () => {
@@ -1333,6 +1751,83 @@ describe("BuzzClient replaceable created_at monotonicity", () => {
   });
 });
 
+describe("BuzzClient.searchProfiles", () => {
+  beforeEach(() => __resetProfileSearch());
+
+  /** A fetch that always answers this, remembering what was asked of it. */
+  function relayAnswering(status: number, body: unknown) {
+    const fetchSpy = vi.fn<(url: string, init: RequestInit) => Promise<Response>>(
+      async () => new Response(JSON.stringify(body), { status }),
+    );
+    vi.stubGlobal("fetch", fetchSpy);
+    return fetchSpy;
+  }
+
+  const search = (query: string, relayUrl = "https://relay.test") =>
+    new BuzzClient(relayUrl, SK).searchProfiles(query, 20);
+
+  it("asks the relay's name search and keeps its order, best match first", async () => {
+    const ada = profileEvent("aa".repeat(32), '{"name":"ada"}', 1);
+    const adaline = profileEvent("bb".repeat(32), '{"name":"adaline"}', 9);
+    const fetchSpy = relayAnswering(200, [ada, adaline]);
+
+    expect(await search("ada")).toEqual([ada, adaline]);
+    expect(fetchSpy).toHaveBeenCalledTimes(1);
+    expect(fetchSpy.mock.calls[0][0]).toBe("https://relay.test/profiles/search");
+    expect(JSON.parse(fetchSpy.mock.calls[0][1].body as string)).toEqual({ query: "ada", limit: 20 });
+  });
+
+  it("leaves out the relay's own records about people, which carry the relay's key", async () => {
+    const ada = profileEvent("aa".repeat(32), '{"name":"ada"}');
+    relayAnswering(200, [ada, { ...ada, id: "verified", pubkey: "ff".repeat(32), kind: 30382 }]);
+    expect(await search("ada")).toEqual([ada]);
+  });
+
+  it.each([404, 405])("says the relay cannot do it on a %i, and does not ask that relay again", async (status) => {
+    const fetchSpy = relayAnswering(status, { error: "not found" });
+    expect(await search("a")).toBeUndefined();
+    expect(await search("ad")).toBeUndefined();
+    expect(fetchSpy).toHaveBeenCalledTimes(1);
+
+    await search("ada", "https://other.test");
+    expect(fetchSpy).toHaveBeenCalledTimes(2);
+  });
+
+  it("reports any other failure, and asks again next time", async () => {
+    const fetchSpy = relayAnswering(500, { error: "database is down" });
+    const error = await rejection(search("ada"));
+    expect(error.message).toBe("Relay rejected the request (status 500): database is down");
+    await rejection(search("ada"));
+    expect(fetchSpy).toHaveBeenCalledTimes(2);
+  });
+
+  it("does not take an unreachable relay for one without the search", async () => {
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async () => {
+        throw new Error("offline");
+      }),
+    );
+    await expect(search("ada")).rejects.toThrow("Cannot reach relay at https://relay.test");
+  });
+
+  it("leaves a query longer than the relay accepts to the other search, counting characters as it does", async () => {
+    const fetchSpy = relayAnswering(200, []);
+    expect(await search("a".repeat(101))).toBeUndefined();
+    expect(fetchSpy).not.toHaveBeenCalled();
+
+    expect(await search("\u{1F41D}".repeat(100))).toEqual([]);
+    expect(fetchSpy).toHaveBeenCalledTimes(1);
+  });
+
+  it("rejects an answer that is not a list", async () => {
+    relayAnswering(200, { people: [] });
+    const error = await rejection(search("ada"));
+    expect(error).toBeInstanceOf(RelayError);
+    expect(error.message).toBe("Relay returned an unexpected response to a people search");
+  });
+});
+
 describe("lookupProfiles", () => {
   it("queries kind:0 for the given authors and maps names", async () => {
     const { client, calls } = clientWithResponses([
@@ -1406,6 +1901,51 @@ describe("listDirectMessages", () => {
 
     expect(items).toHaveLength(500);
     expect(complete).toBe(false);
+  });
+
+  describe("conversations closed in Buzz", () => {
+    const ADA = "aa".repeat(32);
+
+    function visibility(created_at: number, hidden: string[]): NostrEvent {
+      const tags = [["d", ownPubkey()], ["p", ownPubkey()], ...hidden.map((id) => ["h", id])];
+      return ev({ id: `visibility-${created_at}`, kind: 30622, created_at, tags });
+    }
+
+    /** A client whose relay holds two conversations and answers 30622 with `answer`. */
+    function dmClient(answer: () => Promise<NostrEvent[]>) {
+      const client = new BuzzClient("https://relay.test", SK);
+      const qSpy = vi.spyOn(client, "query").mockImplementation(async ([filter]) => {
+        if (filter.kinds?.includes(30622)) return answer();
+        if (filter.kinds?.includes(0)) return [profileEvent(ADA, '{"name":"Ada"}')];
+        return [dmEvent("chan-open", [ownPubkey(), ADA]), dmEvent("chan-closed", [ownPubkey(), ADA])];
+      });
+      return { client, qSpy };
+    }
+
+    const listed = async (client: BuzzClient) => (await client.listDirectMessages()).items.map((dm) => dm.channelId);
+
+    it("leaves out a conversation the person closed", async () => {
+      const { client, qSpy } = dmClient(async () => [visibility(20, ["chan-closed"])]);
+      expect(await listed(client)).toEqual(["chan-open"]);
+      expect(qSpy).toHaveBeenCalledWith([{ kinds: [30622], "#p": [ownPubkey()], limit: 1 }]);
+    });
+
+    it("goes by the newest record, so a reopened conversation comes back", async () => {
+      const { client } = dmClient(async () => [visibility(20, ["chan-closed"]), visibility(30, [])]);
+      expect(await listed(client)).toEqual(["chan-open", "chan-closed"]);
+    });
+
+    it("lists everything when the relay has no record", async () => {
+      const { client } = dmClient(async () => []);
+      expect(await listed(client)).toEqual(["chan-open", "chan-closed"]);
+    });
+
+    it("lists everything when the record cannot be read", async () => {
+      const { client } = dmClient(async () => {
+        throw new RelayError("Cannot reach relay");
+      });
+      expect(await listed(client)).toEqual(["chan-open", "chan-closed"]);
+    });
   });
 
   it("lists conversations, naming them by the other participants", async () => {
@@ -1690,5 +2230,547 @@ describe("openDirectMessage", () => {
   it("throws with the relay's reason when the open is rejected", async () => {
     const { client } = clientWithResponses([{ accepted: false, message: "not allowed" }]);
     await expect(client.openDirectMessage("ee".repeat(32))).rejects.toThrow("Relay rejected the request: not allowed");
+  });
+});
+
+describe("BuzzClient.listUnread", () => {
+  const ADA = "aa".repeat(32);
+  const BO = "bb".repeat(32);
+  const NOW = 1_800_000_000;
+  const DAY = 24 * 60 * 60;
+  const me = ownPubkey();
+
+  beforeEach(() => {
+    vi.useFakeTimers({ toFake: ["Date"] });
+    vi.setSystemTime(NOW * 1000);
+  });
+  afterEach(() => vi.useRealTimers());
+
+  let serial = 0;
+  function message(channel: string, fields: Partial<NostrEvent> = {}, ...extra: string[][]) {
+    serial += 1;
+    return ev({
+      id: `message-${serial}`,
+      pubkey: ADA,
+      kind: 9,
+      created_at: NOW - 60,
+      content: "hi",
+      ...fields,
+      tags: [["h", channel], ...extra],
+    });
+  }
+  const reply = (channel: string, root: string, fields: Partial<NostrEvent> = {}) =>
+    message(channel, fields, ["e", root, "", "reply"]);
+
+  /** A channel I belong to: its metadata and its member list. */
+  function channel(id: string, name: string, ...extra: string[][]) {
+    return [
+      ev({ id: `meta-${id}`, kind: 39000, created_at: 1, tags: [["d", id], ["name", name], ...extra] }),
+      ev({
+        id: `members-${id}`,
+        kind: 39002,
+        created_at: 1,
+        tags: [
+          ["d", id],
+          ["p", me],
+        ],
+      }),
+    ];
+  }
+  const conversation = (id: string, ...others: string[]) =>
+    channel(id, "DM", ["t", "dm"], ...[me, ...others].map((pubkey) => ["p", pubkey]));
+
+  /** One of my own encrypted records, as another device stored it. */
+  function record(d: string, body: unknown) {
+    const content = nip44.encrypt(JSON.stringify(body), nip44.getConversationKey(SK, me));
+    return ev({ id: d, pubkey: me, kind: 30078, tags: [["d", d]], content });
+  }
+  const readUpTo = (contexts: Record<string, number>) => record("read-state:1", { v: 1, contexts });
+
+  type Query = Record<string, unknown> & Filter;
+
+  /** A relay holding these events that applies the filters it is sent, as Buzz's does. */
+  function relay(events: NostrEvent[], answer: { snapshot?: unknown; fail?: (filter: Query) => boolean } = {}) {
+    const queries: Query[][] = [];
+    const matches = (event: NostrEvent, filter: Query) =>
+      filter.kinds!.includes(event.kind) &&
+      (filter.ids?.includes(event.id) ?? true) &&
+      (filter.authors?.includes(event.pubkey) ?? true) &&
+      event.created_at >= (filter.since ?? 0) &&
+      (filter.until === undefined ||
+        event.created_at < filter.until ||
+        (event.created_at === filter.until && event.id > filter.before_id!)) &&
+      Object.entries(filter).every(
+        ([key, values]) =>
+          !key.startsWith("#") ||
+          event.tags.some((tag) => tag[0] === key.slice(1) && (values as string[]).includes(tag[1])),
+      );
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async (_url: string, init: RequestInit) => {
+        const filters = JSON.parse(init.body as string) as Query[];
+        queries.push(filters);
+        if (filters.some((filter) => answer.fail?.(filter))) return new Response("", { status: 503 });
+        const found = filters.flatMap((filter) =>
+          events
+            .filter((event) => matches(event, filter))
+            .sort((a, b) => b.created_at - a.created_at || (a.id < b.id ? -1 : 1))
+            .slice(0, filter.limit),
+        );
+        const snapshot = { read_state_snapshot: 1, complete: true, events: found };
+        const body = "read_state_snapshot" in filters[0] ? (answer.snapshot ?? snapshot) : found;
+        return new Response(JSON.stringify(body), { status: 200 });
+      }),
+    );
+    return { client: new BuzzClient("https://relay.test", SK), queries };
+  }
+
+  const asking = (queries: Query[][], kind: number) =>
+    queries.filter(([filter]) => filter.kinds?.includes(kind)).map(([filter]) => filter);
+
+  it("lists the channels with unread messages, newest first", async () => {
+    const { client } = relay([
+      ...channel("read", "Read"),
+      ...channel("older", "Older"),
+      ...channel("newer", "Newer"),
+      message("read", { created_at: NOW - 500 }),
+      message("older", { created_at: NOW - 400 }),
+      message("older", { created_at: NOW - 300 }),
+      message("newer", { created_at: NOW - 200 }, ["p", me]),
+      readUpTo({ read: NOW - 500 }),
+    ]);
+    expect(await client.listUnread()).toEqual({
+      items: [
+        {
+          channel: { id: "newer", name: "Newer" },
+          isDm: false,
+          count: 1,
+          mentions: 1,
+          marked: false,
+          latestAt: NOW - 200,
+        },
+        {
+          channel: { id: "older", name: "Older" },
+          isDm: false,
+          count: 2,
+          mentions: 0,
+          marked: false,
+          latestAt: NOW - 300,
+        },
+      ],
+      complete: true,
+      readStateComplete: true,
+    });
+  });
+
+  it("names a conversation by the people in it", async () => {
+    const { client } = relay([...conversation("dm", ADA, BO), message("dm"), profileEvent(ADA, '{"name":"Ada"}')]);
+    const [item] = (await client.listUnread()).items;
+    expect(item).toMatchObject({ channel: { id: "dm", name: "Ada, bbbbbbbb" }, isDm: true, count: 1 });
+  });
+
+  it("looks up the names only of people in unread conversations", async () => {
+    const { client, queries } = relay(
+      [...conversation("quiet", BO), ...conversation("dm", ADA), message("dm")].concat(
+        // A channel can name people too; its own name is what it goes by.
+        channel("chan", "General", ["p", BO]),
+        message("chan"),
+      ),
+    );
+    await client.listUnread();
+    expect(asking(queries, 0)).toEqual([{ kinds: [0], authors: [ADA] }]);
+  });
+
+  it("asks for my read state exactly as the relay demands", async () => {
+    const { client, queries } = relay([]);
+    await client.listUnread();
+    expect(queries).toContainEqual([{ kinds: [30078], authors: [me], read_state_snapshot: 1 }]);
+  });
+
+  it("leaves out channels I am not in", async () => {
+    const [metadata] = channel("open", "Open");
+    const { client } = relay([metadata, message("open")]);
+    expect((await client.listUnread()).items).toEqual([]);
+  });
+
+  it("ignores a member list that names no channel", async () => {
+    const { client, queries } = relay([
+      ev({ id: "members", kind: 39002, tags: [["p", me]] }),
+      ...channel("chan", "General"),
+    ]);
+    await client.listUnread();
+    expect(asking(queries, 39000)[0]["#d"]).toEqual(["chan"]);
+  });
+
+  it("stops early when I am in no channels", async () => {
+    const { client, queries } = relay([]);
+    expect(await client.listUnread()).toEqual({ items: [], complete: true, readStateComplete: true });
+    expect(queries).toHaveLength(2);
+  });
+
+  it("leaves out archived channels and conversations closed in Buzz", async () => {
+    const { client } = relay([
+      ...channel("gone", "Gone", ["archived", "true"]),
+      ...conversation("closed", ADA),
+      ...channel("chan", "General"),
+      message("gone"),
+      message("closed"),
+      message("chan"),
+      ev({
+        id: "v",
+        kind: 30622,
+        tags: [
+          ["d", me],
+          ["p", me],
+          ["h", "closed"],
+        ],
+      }),
+    ]);
+    expect((await client.listUnread()).items.map((item) => item.channel.id)).toEqual(["chan"]);
+  });
+
+  it("asks for no messages when every channel I am in is archived", async () => {
+    const { client, queries } = relay([...channel("gone", "Gone", ["archived", "true"])]);
+    expect((await client.listUnread()).items).toEqual([]);
+    expect(asking(queries, 9)).toEqual([]);
+  });
+
+  it("falls back to the id of a channel with no name", async () => {
+    const [metadata, members] = channel("chan", "");
+    const { client } = relay([{ ...metadata, tags: [["d", "chan"]] }, members, message("chan")]);
+    expect((await client.listUnread()).items[0].channel.name).toBe("chan");
+  });
+
+  it("counts chat, agent and diff messages, since the earliest place still unread", async () => {
+    const { client, queries } = relay([
+      ...channel("one", "One"),
+      ...channel("two", "Two"),
+      message("one", { kind: 40002 }),
+      message("one", { kind: 40008 }),
+      readUpTo({ one: NOW - DAY, two: NOW - 2 * DAY }),
+    ]);
+    expect((await client.listUnread()).items[0].count).toBe(2);
+    expect(asking(queries, 9)).toEqual([
+      { kinds: [9, 40002, 40008], "#h": ["one", "two"], since: NOW - 2 * DAY + 1, limit: 500 },
+    ]);
+  });
+
+  it("goes back no further than Buzz keeps read positions for", async () => {
+    const { client, queries } = relay([...channel("chan", "General")]);
+    await client.listUnread();
+    expect(asking(queries, 9)[0].since).toBe(NOW - 30 * DAY + 1);
+  });
+
+  it("lists a channel marked unread though everything in it was read", async () => {
+    const { client } = relay([
+      ...channel("chan", "General"),
+      message("chan", { created_at: NOW - 900 }),
+      readUpTo({ chan: NOW - 900 }),
+      record("read-state-unread-v2:1", {
+        v: 2,
+        contexts: { "ov_s:chan": NOW - 10, "ov_c:chan": 0, "ov_b:chan": NOW - 900 },
+      }),
+    ]);
+    expect((await client.listUnread()).items).toEqual([
+      {
+        channel: { id: "chan", name: "General" },
+        isDm: false,
+        count: 0,
+        mentions: 0,
+        marked: true,
+        latestAt: undefined,
+      },
+    ]);
+  });
+
+  it("puts a channel that is only marked unread after those with new messages", async () => {
+    const { client } = relay([
+      ...channel("a-marked", "Marked"),
+      ...channel("b-new", "New"),
+      ...channel("c-marked", "Marked too"),
+      message("b-new"),
+      readUpTo({}),
+      record("read-state-unread-v2:1", { v: 2, contexts: { "ov_s:a-marked": NOW, "ov_s:c-marked": NOW } }),
+    ]);
+    expect((await client.listUnread()).items.map((item) => item.channel.id)).toEqual(["b-new", "a-marked", "c-marked"]);
+  });
+
+  it("counts a reply when I wrote the message it answers, or answered it too", async () => {
+    const { client, queries } = relay([
+      ...channel("chan", "General"),
+      message("chan", { id: "mine", pubkey: me, created_at: NOW - 60 * DAY }),
+      message("chan", { id: "theirs", created_at: NOW - 60 * DAY }),
+      reply("chan", "theirs", { id: "my-answer", pubkey: me, created_at: NOW - 50 * DAY }),
+      message("chan", { id: "unrelated", created_at: NOW - 60 * DAY }),
+      reply("chan", "mine"),
+      reply("chan", "theirs"),
+      reply("chan", "unrelated"),
+    ]);
+    expect((await client.listUnread()).items[0].count).toBe(2);
+    const ids = [...(queries.at(-1)![0].ids as string[])].sort();
+    expect(ids).toEqual(["mine", "theirs", "unrelated"]);
+    expect(queries.at(-1)).toEqual([
+      { kinds: [9, 40002, 40008], authors: [me], ids: queries.at(-1)![0].ids, limit: 500 },
+      { kinds: [9, 40002, 40008], authors: [me], "#e": queries.at(-1)![0].ids, limit: 500 },
+    ]);
+  });
+
+  it("counts a reply deep in a thread I answered elsewhere in", async () => {
+    const deep = (root: string, parent: string, fields: Partial<NostrEvent>) =>
+      message("chan", fields, ["e", root, "", "root"], ["e", parent, "", "reply"]);
+    const { client } = relay([
+      ...channel("chan", "General"),
+      deep("root", "branch-1", { pubkey: me, created_at: NOW - 50 * DAY }),
+      deep("root", "branch-2", {}),
+    ]);
+    expect((await client.listUnread()).items[0].count).toBe(1);
+  });
+
+  it("does not look up threads when no reply needs it", async () => {
+    const { client, queries } = relay([...channel("chan", "General"), message("chan")]);
+    await client.listUnread();
+    expect(queries.filter(([filter]) => filter.ids !== undefined)).toEqual([]);
+  });
+
+  it("splits the work into requests the relay accepts", async () => {
+    const ids = Array.from({ length: 129 }, (_, i) => `chan-${String(i).padStart(3, "0")}`);
+    const { client, queries } = relay([
+      ...ids.flatMap((id) => channel(id, id)),
+      ...ids.map((id) => message(id)),
+      ...ids.map((id) => reply(id, `root-${id}`)),
+    ]);
+    expect((await client.listUnread()).items).toHaveLength(129);
+    const sizes = (key: string, kind: number) =>
+      asking(queries, kind)
+        .filter((filter) => filter[key as "ids"] !== undefined)
+        .map((filter) => filter[key as "ids"]!.length);
+    expect(sizes("#h", 9)).toEqual([128, 1]);
+    expect(sizes("#d", 39000)).toEqual([128, 1]);
+    expect(sizes("ids", 9)).toEqual([128, 1]);
+  });
+
+  it("says so when there were more messages than it reads, and counts those it read", async () => {
+    const { client, queries } = relay([
+      ...channel("chan", "General"),
+      ...Array.from({ length: 2100 }, (_, i) => message("chan", { created_at: NOW - 60 - i })),
+    ]);
+    const { items, complete } = await client.listUnread();
+    expect(items[0].count).toBe(2000);
+    expect(complete).toBe(false);
+    expect(asking(queries, 9)).toHaveLength(4);
+  });
+
+  it("says so when some of my read state could not be read", async () => {
+    const { client } = relay([...channel("chan", "General"), message("chan"), record("read-state:2", { v: 9 })]);
+    expect(await client.listUnread()).toMatchObject({ complete: true, readStateComplete: false });
+  });
+
+  it.each([
+    ["answers with ordinary events", []],
+    ["sends a snapshot it calls incomplete", { read_state_snapshot: 1, complete: false, events: [] }],
+    ["sends a snapshot of another version", { read_state_snapshot: 2, complete: true, events: [] }],
+    ["sends a snapshot with no events", { read_state_snapshot: 1, complete: true }],
+  ])("refuses to guess when the relay %s", async (_case, snapshot) => {
+    const { client } = relay([...channel("chan", "General"), message("chan")], { snapshot });
+    const err = await rejection(client.listUnread());
+    expect(err).toBeInstanceOf(RelayError);
+    expect(err.message).toBe(
+      "This relay cannot say what you have already read, so there is nothing to count from. It may need a newer version of Buzz.",
+    );
+  });
+
+  it.each([
+    ["messages", (filter: Query) => filter["#h"] !== undefined],
+    ["channels", (filter: Query) => filter.kinds!.includes(39002)],
+    ["threads", (filter: Query) => filter.ids !== undefined],
+  ])("reports a relay failure on %s instead of a wrong count", async (_what, fail) => {
+    const { client } = relay([...channel("chan", "General"), reply("chan", "root")], { fail });
+    await expect(client.listUnread()).rejects.toThrow("status 503");
+  });
+});
+
+describe("BuzzClient.listMentions", () => {
+  const ADA = "ad".repeat(32);
+  const BO = "b0".repeat(32);
+
+  function tagged(id: string, fields: Partial<NostrEvent> = {}, tags: string[][] = []) {
+    return ev({
+      id,
+      pubkey: ADA,
+      kind: 9,
+      created_at: 10,
+      content: id,
+      tags: [["h", "chan"], ["p", ownPubkey()], ...tags],
+      ...fields,
+    });
+  }
+
+  function channel(id: string, tags: string[][]) {
+    return ev({ id: `meta-${id}`, kind: 39000, tags: [["d", id], ...tags] });
+  }
+
+  const dm = (id: string, others: string[]) =>
+    channel(id, [["t", "dm"], ["p", ownPubkey()], ...others.map((pk) => ["p", pk])]);
+
+  /** A client over a relay holding these, which fails any query for a kind in `broken`. */
+  function mentionsClient(
+    held: { messages: NostrEvent[]; channels?: NostrEvent[]; edits?: NostrEvent[]; profiles?: NostrEvent[] },
+    broken?: number,
+  ) {
+    const client = new BuzzClient("https://relay.test", SK);
+    const qSpy = vi.spyOn(client, "query").mockImplementation(async ([{ kinds = [] }]) => {
+      if (broken !== undefined && kinds.includes(broken)) throw new RelayError("Cannot reach relay");
+      if (kinds.includes(39000)) return held.channels ?? [channel("chan", [["name", "finance"]])];
+      if (kinds.includes(40003)) return held.edits ?? [];
+      if (kinds.includes(0)) return held.profiles ?? [profileEvent(ADA, '{"name":"Ada"}')];
+      return held.messages;
+    });
+    return { client, qSpy };
+  }
+
+  it("lists the messages that tag me, newest first, with who sent them and where", async () => {
+    const { client, qSpy } = mentionsClient({
+      messages: [tagged("old", { created_at: 10 }), tagged("new", { created_at: 20, content: "look at this" })],
+    });
+    const { items, complete } = await client.listMentions();
+    expect(items.map((m) => m.id)).toEqual(["new", "old"]);
+    expect(items[0]).toEqual({
+      id: "new",
+      author: ADA,
+      authorName: "Ada",
+      content: "look at this",
+      createdAt: 20,
+      channelId: "chan",
+      replyCount: 0,
+      place: "#finance",
+    });
+    expect(complete).toBe(true);
+    expect(qSpy.mock.calls[0][0]).toEqual([{ kinds: [9, 40002], "#p": [ownPubkey()], limit: 500 }]);
+    expect(qSpy).toHaveBeenCalledWith([{ kinds: [39000], "#d": ["chan"], limit: 500 }]);
+    expect(qSpy).toHaveBeenCalledTimes(4);
+  });
+
+  it("shows a mention as it was last edited", async () => {
+    const { client } = mentionsClient({
+      messages: [tagged("m1")],
+      edits: [ev({ id: "e1", kind: 40003, created_at: 20, content: "fixed", tags: [["e", "m1"]] })],
+    });
+    expect((await client.listMentions()).items[0].content).toBe("fixed");
+  });
+
+  const many = (count: number, fields: (i: number) => Partial<NostrEvent> = () => ({})) =>
+    Array.from({ length: count }, (_, i) => tagged(`m${i}`, { created_at: 1000 - i, ...fields(i) }));
+
+  it("stops at the latest 100, and says when there are older ones", async () => {
+    const exactly = await mentionsClient({ messages: many(100) }).client.listMentions();
+    expect([exactly.items.length, exactly.complete]).toEqual([100, true]);
+
+    const more = await mentionsClient({ messages: many(101) }).client.listMentions();
+    expect([more.items.length, more.items[99].id, more.complete]).toEqual([100, "m99", false]);
+  });
+
+  it("looks nothing up for the mentions it does not show", async () => {
+    const { client, qSpy } = mentionsClient({ messages: many(3) });
+    await client.listMentions(2);
+    expect(qSpy).toHaveBeenCalledWith([{ kinds: [40003], "#e": ["m0", "m1"], limit: 500 }]);
+  });
+
+  it("leaves out my own messages, what agents say to each other, and what only credits me as a workflow's owner", async () => {
+    const credit = ["buzz:workflow-owner", ownPubkey()];
+    const { client } = mentionsClient({
+      messages: [
+        tagged("mine", { pubkey: ownPubkey() }),
+        tagged("credit", {}, [credit]),
+        tagged("workflow", {}, [credit, ["buzz:workflow-mention", ownPubkey()]]),
+        tagged("untagged", { tags: [["h", "chan"]] }),
+        tagged("between agents", {}, [["audience", "agents"]]),
+      ],
+    });
+    expect((await client.listMentions()).items.map((m) => m.id)).toEqual(["workflow"]);
+  });
+
+  it("does not let messages that only credit me use up the 100, nor hide that there may be older ones", async () => {
+    const messages = many(500, (i) =>
+      i < 499
+        ? {
+            tags: [
+              ["h", "chan"],
+              ["p", ownPubkey()],
+              ["buzz:workflow-owner", ownPubkey()],
+            ],
+          }
+        : {},
+    );
+    const full = await mentionsClient({ messages }).client.listMentions();
+    expect([full.items.map((m) => m.id), full.complete]).toEqual([["m499"], false]);
+
+    const notFull = await mentionsClient({ messages: messages.slice(1) }).client.listMentions();
+    expect([notFull.items.map((m) => m.id), notFull.complete]).toEqual([["m499"], true]);
+  });
+
+  it("lists a message the relay echoed twice once", async () => {
+    const { client } = mentionsClient({ messages: [tagged("m1"), tagged("m1")] });
+    expect((await client.listMentions()).items).toHaveLength(1);
+  });
+
+  it("names every kind of place a mention can be in", async () => {
+    const inChannel = (id: string) =>
+      tagged(id, {
+        tags: [
+          ["h", id],
+          ["p", ownPubkey()],
+        ],
+      });
+    const { client, qSpy } = mentionsClient({
+      messages: [
+        inChannel("archived"),
+        inChannel("pair"),
+        inChannel("group"),
+        inChannel("unnamed"),
+        inChannel("unknown"),
+        tagged("nowhere", { tags: [["p", ownPubkey()]] }),
+      ],
+      channels: [
+        channel("archived", [
+          ["p", "cc".repeat(32)],
+          ["name", "old-project"],
+          ["archived", "true"],
+        ]),
+        dm("pair", [ADA]),
+        dm("group", [ADA, BO]),
+        channel("unnamed", []),
+      ],
+    });
+    const places = Object.fromEntries((await client.listMentions()).items.map((m) => [m.id, m.place]));
+    expect(places).toEqual({
+      archived: "#old-project",
+      pair: "Direct message",
+      group: "DM with Ada, b0b0b0b0",
+      unnamed: "#unnamed",
+      unknown: "#unknown",
+      nowhere: "",
+    });
+    expect(qSpy).toHaveBeenCalledWith([{ kinds: [0], authors: [ADA, BO] }]);
+  });
+
+  it("asks for no channels when no mention is in one, since an empty filter could mean all of them", async () => {
+    const { client, qSpy } = mentionsClient({ messages: [tagged("nowhere", { tags: [["p", ownPubkey()]] })] });
+    expect((await client.listMentions()).items.map((m) => m.place)).toEqual([""]);
+    expect(qSpy.mock.calls.some(([[filter]]) => filter.kinds?.includes(39000))).toBe(false);
+  });
+
+  it("asks nothing more when nobody has mentioned me", async () => {
+    const { client, qSpy } = mentionsClient({ messages: [] });
+    expect(await client.listMentions()).toEqual({ items: [], complete: true });
+    expect(qSpy).toHaveBeenCalledTimes(1);
+  });
+
+  it.each([
+    ["names", 0],
+    ["channels", 39000],
+    ["edits", 40003],
+  ])("fails rather than show a list that cannot be searched when the %s cannot be read", async (_what, kind) => {
+    const { client } = mentionsClient({ messages: [tagged("m1")] }, kind);
+    await expect(client.listMentions()).rejects.toThrow("Cannot reach relay");
   });
 });

@@ -1,6 +1,7 @@
 import { describe, it, expect, vi } from "vitest";
 import * as nip19 from "nostr-tools/nip19";
-import { parseSecretKey, getPublicKeyHex, signEvent, buildNip98Header } from "./nostr";
+import * as nip44 from "nostr-tools/nip44";
+import { parseSecretKey, getPublicKeyHex, signEvent, buildNip98Header, decryptFromSelf } from "./nostr";
 import { verifyEvent } from "nostr-tools/pure";
 import { createHash } from "node:crypto";
 
@@ -184,5 +185,20 @@ describe("buildNip98Header", () => {
 
     // Verify the decoded event is intact and validly signed.
     expect(verifyEvent(ev)).toBe(true);
+  });
+});
+
+describe("decryptFromSelf", () => {
+  const SK = parseSecretKey(HEX_KEY);
+  const OTHER = parseSecretKey("0000000000000000000000000000000000000000000000000000000000000002");
+  const sealedBy = (sk: Uint8Array) =>
+    nip44.encrypt("read up to here", nip44.getConversationKey(sk, getPublicKeyHex(sk)));
+
+  it("opens what the same key sealed to itself", () => {
+    expect(decryptFromSelf(sealedBy(SK), SK)).toBe("read up to here");
+  });
+
+  it("refuses what another key sealed", () => {
+    expect(() => decryptFromSelf(sealedBy(OTHER), SK)).toThrow();
   });
 });

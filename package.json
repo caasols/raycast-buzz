@@ -14,6 +14,20 @@
   "license": "MIT",
   "commands": [
     {
+      "name": "browse-unread-messages",
+      "title": "Browse Unread Messages",
+      "subtitle": "Buzz",
+      "description": "See which Buzz channels and conversations have unread messages",
+      "mode": "view"
+    },
+    {
+      "name": "search-mentions",
+      "title": "Search Mentions",
+      "subtitle": "Buzz",
+      "description": "Find a message you were tagged in by who sent it, where it was, or what it said",
+      "mode": "view"
+    },
+    {
       "name": "search-channels",
       "title": "Search Channels",
       "subtitle": "Buzz",

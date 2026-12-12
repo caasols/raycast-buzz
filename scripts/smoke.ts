@@ -1,6 +1,7 @@
 import { BuzzClient } from "../src/lib/buzz-client";
 import { parseSecretKey } from "../src/lib/nostr";
 import { errorMessage } from "../src/lib/errors";
+import { searchPeople } from "../src/lib/directory";
 
 const envRelayUrl = process.env.BUZZ_RELAY_URL;
 const envPrivateKey = process.env.BUZZ_PRIVATE_KEY;
@@ -50,16 +51,47 @@ async function main() {
       }
     }
 
-    console.log("Setting status with text and an emoji...");
+    // Read-only: it counts from the read positions Buzz stored, and writes none.
+    console.log("Counting unread messages...");
+    const unread = await client.listUnread();
+    const unreadMessages = unread.items.reduce((total, item) => total + item.count, 0);
+    console.log(
+      `PASS: ${unreadMessages} unread message(s) in ${unread.items.length} channel(s) and conversation(s)` +
+        `${unread.complete ? "" : " (may be incomplete)"}${unread.readStateComplete ? "" : " (may be too high)"}`,
+    );
+
+    // Read-only, all three. An older relay falls back, which is worth knowing here.
+    console.log("Listing mentions...");
+    const mentions = await client.listMentions();
+    console.log(`PASS: ${mentions.items.length} mention(s)${mentions.complete ? "" : " (there are older ones)"}`);
+
+    console.log("Searching people by name...");
+    const byName = await client.searchProfiles("a", 20);
+    const people = await searchPeople(client, "a");
+    console.log(
+      `PASS: ${people.length} person(s) found${byName ? "" : " (this relay has no name search; used NIP-50)"}`,
+    );
+
+    if (channels.length > 0) {
+      console.log("Reading reply counts...");
+      const { messages: conversations } = await client.getMessages(channels[0].id);
+      const replies = conversations.reduce((total, message) => total + message.replyCount, 0);
+      console.log(`PASS: ${conversations.length} conversation(s) with ${replies} replies in total`);
+    }
+
+    console.log("Setting status with text, an emoji and an end...");
     const statusMarker = `smoke-test-status-${new Date().toISOString()}`;
     const statusEmoji = "\u{1F41D}";
-    await client.setStatus(statusMarker, statusEmoji);
+    const statusEnd = Math.floor(Date.now() / 1000) + 3600;
+    await client.setStatus(statusMarker, statusEmoji, statusEnd);
     console.log("Status set.");
 
     console.log("Reading status back...");
     const status = await client.getStatus();
-    if (status && status.text === statusMarker && status.emoji === statusEmoji) {
-      console.log("PASS: Status text round-tripped and the emoji came back in its own field, not embedded in the text");
+    if (status && status.text === statusMarker && status.emoji === statusEmoji && status.expiresAt === statusEnd) {
+      console.log(
+        "PASS: Status text, end and emoji round-tripped, the emoji in its own field and not embedded in the text",
+      );
     } else {
       console.log(`FAIL: Status round-trip mismatch (got ${JSON.stringify(status)})`);
       process.exit(1);

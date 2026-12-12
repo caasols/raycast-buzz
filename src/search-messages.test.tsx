@@ -20,6 +20,7 @@ function message(partial: Partial<Message>): Message {
   return {
     id: "m1",
     author: "abcdef0123456789",
+    authorName: "Ada",
     content: "hello world",
     createdAt: 1700000000,
     channelId: "chan-1",
@@ -115,7 +116,7 @@ describe("Search Messages", () => {
     expect(screen.getByTestId("empty-view")).toHaveAttribute("data-title", "Search Buzz messages");
   });
 
-  it("renders the matching messages with a truncated author", async () => {
+  it("renders the matching messages with the sender's name", async () => {
     mocks.getClient.mockReturnValue(
       fakeClient({
         searchMessages: vi.fn(async () => [
@@ -133,7 +134,7 @@ describe("Search Messages", () => {
       return found;
     });
     expect(rendered.map((el) => el.dataset.title)).toEqual(["hello world", "hello again"]);
-    expect(rendered[0]).toHaveAttribute("data-subtitle", "abcdef01");
+    expect(rendered[0]).toHaveAttribute("data-subtitle", "Ada");
     // Exactly one accessory: the message date, converted from unix seconds.
     expect(rendered[0]).toHaveAttribute("data-accessories", new Date(1700000000 * 1000).toISOString());
   });

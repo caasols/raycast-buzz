@@ -60,12 +60,13 @@ export const Color = new Proxy({}, { get: (_t, name) => String(name) }) as Recor
 // src/set-status.test.tsx verify this stub's table, not the command's actual
 // choice of shortcut, since the "real" values here are simply what we typed
 // in based on the docs. Extend with more entries if a command starts using
-// them; only New/Edit are needed today.
+// them; only New/Edit/Refresh are needed today.
 export const Keyboard = {
   Shortcut: {
     Common: {
       New: { macOS: { modifiers: ["cmd"], key: "n" }, Windows: { modifiers: ["ctrl"], key: "n" } },
       Edit: { macOS: { modifiers: ["cmd"], key: "e" }, Windows: { modifiers: ["ctrl"], key: "e" } },
+      Refresh: { macOS: { modifiers: ["cmd"], key: "r" }, Windows: { modifiers: ["ctrl"], key: "r" } },
     },
   },
 };
@@ -107,11 +108,11 @@ export function __resetLocalStorage(): void {
 
 /* ------------------------------------------------------------- form plumbing */
 
-type FormValues = Record<string, string>;
+type FormValues = Record<string, string | Date | null>;
 
 const FormContext = createContext<{
   values: FormValues;
-  setValue: (id: string, value: string) => void;
+  setValue: (id: string, value: string | Date | null) => void;
 } | null>(null);
 
 function useFormContext() {
@@ -376,6 +377,23 @@ function FormDropdown(props: {
 
 FormDropdown.Item = FormDropdownItem;
 
+// Raycast hands a form a Date, or null for an emptied field. The input takes
+// the date as text, so a test can choose one with a plain change event.
+function FormDatePicker(props: { id: string; title?: string; defaultValue?: Date }) {
+  const ctx = useFormContext();
+  useEffect(() => {
+    ctx?.setValue(props.id, props.defaultValue ?? null);
+  }, []);
+  return (
+    <input
+      data-testid={`field-${props.id}`}
+      aria-label={props.title}
+      defaultValue={props.defaultValue?.toISOString()}
+      onChange={(e) => ctx?.setValue(props.id, e.target.value === "" ? null : new Date(e.target.value))}
+    />
+  );
+}
+
 export function Form(props: {
   children?: ReactNode;
   actions?: ReactNode;
@@ -383,7 +401,7 @@ export function Form(props: {
   navigationTitle?: string;
 }) {
   const [values, setValues] = useState<FormValues>({});
-  const setValue = (id: string, value: string) => setValues((prev) => ({ ...prev, [id]: value }));
+  const setValue = (id: string, value: string | Date | null) => setValues((prev) => ({ ...prev, [id]: value }));
 
   return (
     <FormContext.Provider value={{ values, setValue }}>
@@ -399,9 +417,14 @@ export function Form(props: {
   );
 }
 
+// Raycast lets a person pick a day without a time even in a date-and-time
+// field, and marks that choice with a single millisecond.
+FormDatePicker.isFullDay = (date?: Date | null) => date?.getMilliseconds() === 1;
+
 Form.TextField = FormTextField;
 Form.TextArea = FormTextArea;
 Form.Dropdown = FormDropdown;
+Form.DatePicker = FormDatePicker;
 Form.Description = (props: { text?: string }) => <p data-testid="form-description">{props.text}</p>;
 Form.Separator = () => <hr data-testid="form-separator" />;
 

@@ -16,7 +16,7 @@ const mocks = vi.hoisted(() => ({ getClient: vi.fn() }));
 vi.mock("./lib/preferences", () => ({ getClient: mocks.getClient }));
 
 import Command from "./set-status";
-import { createPreset, listPresets } from "./lib/presets";
+import { createPreset, listPresets, updatePreset } from "./lib/presets";
 
 afterEach(cleanup);
 beforeEach(() => {
@@ -116,7 +116,7 @@ describe("Set Status list", () => {
     await items();
     const seeded = await listPresets();
     fireEvent.click(action("Set This Status")!);
-    await waitFor(() => expect(client.setStatus).toHaveBeenCalledWith(seeded[0].text, seeded[0].emoji));
+    await waitFor(() => expect(client.setStatus).toHaveBeenCalledWith(seeded[0].text, seeded[0].emoji, undefined));
   });
 
   it("confirms applying a preset with a success toast", async () => {
@@ -401,7 +401,7 @@ describe("Set Status list", () => {
     expect(rendered[0]).toHaveAttribute("data-subtitle", "Cannot reach relay at https://relay.test");
     expect(rendered[0]).toHaveAttribute("data-icon", "Warning");
     fireEvent.click(action("Set This Status")!);
-    await waitFor(() => expect(client.setStatus).toHaveBeenCalledWith(seeded[0].text, seeded[0].emoji));
+    await waitFor(() => expect(client.setStatus).toHaveBeenCalledWith(seeded[0].text, seeded[0].emoji, undefined));
   });
 
   it("attaches the design's keyboard shortcuts to their actions", async () => {
@@ -449,7 +449,7 @@ describe("Set Status list", () => {
     await waitFor(() => expect(screen.getByTestId("form")).toBeInTheDocument());
     fireEvent.change(screen.getByTestId("field-text"), { target: { value: "heads down" } });
     fireEvent.click(screen.getByTestId("submit"));
-    await waitFor(() => expect(client.setStatus).toHaveBeenCalledWith("heads down", undefined));
+    await waitFor(() => expect(client.setStatus).toHaveBeenCalledWith("heads down", undefined, expect.any(Number)));
     // The form closes itself once the status is set.
     await waitFor(() => expect(pop).toHaveBeenCalled());
   });
@@ -493,7 +493,7 @@ describe("Set Status list", () => {
     await waitFor(() => expect(screen.getByTestId("form")).toBeInTheDocument());
     fireEvent.change(screen.getByTestId("field-text"), { target: { value: "quick status" } });
     fireEvent.click(screen.getByTestId("submit"));
-    await waitFor(() => expect(client.setStatus).toHaveBeenCalledWith("quick status", undefined));
+    await waitFor(() => expect(client.setStatus).toHaveBeenCalledWith("quick status", undefined, expect.any(Number)));
     resolveStatus(null);
   });
 
@@ -530,7 +530,7 @@ describe("Set Status list", () => {
     fireEvent.change(within(listPanel).getByTestId("field-text"), { target: { value: "heads down" } });
     fireEvent.click(within(listPanel).getByTestId("submit"));
 
-    await waitFor(() => expect(client.setStatus).toHaveBeenCalledWith("heads down", undefined));
+    await waitFor(() => expect(client.setStatus).toHaveBeenCalledWith("heads down", undefined, expect.any(Number)));
   });
 
   it("creates a preset from the List's own action panel", async () => {
@@ -631,5 +631,102 @@ describe("Set Status list", () => {
     await waitFor(() => expect(screen.getAllByTestId("list-item")[1]).toHaveAttribute("data-title", "renamed preset"));
     // The form closes itself once the edit is saved.
     await waitFor(() => expect(pop).toHaveBeenCalled());
+  });
+});
+
+describe("Set Status durations", () => {
+  const NOW = new Date("2026-12-12T13:30:00");
+  const at = (time: string) => new Date(time).getTime() / 1000;
+  beforeEach(() => vi.useFakeTimers({ now: NOW, toFake: ["Date"] }));
+  afterEach(() => vi.useRealTimers());
+
+  function lastAction(title: string) {
+    return screen
+      .getAllByTestId("action")
+      .filter((b) => b.dataset.title === title)
+      .pop()!;
+  }
+
+  async function open(client = fakeClient()) {
+    mocks.getClient.mockReturnValue(client);
+    render(<Command />);
+    return items();
+  }
+
+  it("shows when the current status ends, and nothing when it does not", async () => {
+    const rendered = await open(
+      fakeClient({
+        getStatus: vi.fn(async () => ({ text: "Lunch", emoji: "", expiresAt: at("2026-12-12T14:30:00") })),
+      }),
+    );
+    expect(rendered[0]).toHaveAttribute("data-accessories", "until 14:30");
+    cleanup();
+
+    const lasting = await open(fakeClient({ getStatus: vi.fn(async () => ({ text: "Away", emoji: "" })) }));
+    expect(lasting[0]).not.toHaveAttribute("data-accessories");
+  });
+
+  it("shows how long a preset lasts, and counts it from the moment it is set", async () => {
+    await listPresets();
+    await createPreset({ emoji: "", text: "Quick lunch", duration: "hour" });
+    const client = fakeClient();
+    const rendered = await open(client);
+    expect(rendered[1]).not.toHaveAttribute("data-accessories");
+    expect(rendered[rendered.length - 1]).toHaveAttribute("data-accessories", "1 hour");
+
+    vi.setSystemTime(new Date("2026-12-12T13:45:00"));
+    fireEvent.click(lastAction("Set This Status"));
+    await waitFor(() =>
+      expect(client.setStatus).toHaveBeenCalledWith("Quick lunch", undefined, at("2026-12-12T14:45:00")),
+    );
+    await waitFor(() =>
+      expect(showToast).toHaveBeenCalledWith({
+        style: Toast.Style.Success,
+        title: "Status updated",
+        message: "Set until 14:45",
+      }),
+    );
+  });
+
+  it("does not mention an end for a status that has none", async () => {
+    await open();
+    fireEvent.click(action("Set This Status")!);
+    await waitFor(() =>
+      expect(showToast).toHaveBeenCalledWith({ style: Toast.Style.Success, title: "Status updated" }),
+    );
+  });
+
+  it("ends a custom status at midnight unless told otherwise", async () => {
+    const client = fakeClient();
+    await open(client);
+    fireEvent.click(action("Set Custom Status")!);
+    fireEvent.change(await screen.findByTestId("field-text"), { target: { value: "heads down" } });
+    fireEvent.click(screen.getByTestId("submit"));
+    await waitFor(() =>
+      expect(client.setStatus).toHaveBeenCalledWith("heads down", undefined, at("2026-12-13T00:00:00")),
+    );
+    await waitFor(() =>
+      expect(showToast).toHaveBeenCalledWith(expect.objectContaining({ message: "Set until midnight" })),
+    );
+  });
+
+  it("saves the duration of a new preset", async () => {
+    await open();
+    fireEvent.click(action("Create Preset")!);
+    fireEvent.change(await screen.findByTestId("field-text"), { target: { value: "Errand" } });
+    fireEvent.change(screen.getByTestId("field-duration"), { target: { value: "hour" } });
+    fireEvent.click(screen.getByTestId("submit"));
+    await waitFor(async () => expect((await listPresets()).pop()).toMatchObject({ text: "Errand", duration: "hour" }));
+  });
+
+  it("edits a preset's duration, starting from the one it has", async () => {
+    const [first] = await listPresets();
+    await updatePreset(first.id, { ...first, duration: "week" });
+    await open();
+    fireEvent.click(action("Edit Preset")!);
+    expect(await screen.findByTestId("field-duration")).toHaveValue("week");
+    fireEvent.change(screen.getByTestId("field-duration"), { target: { value: "today" } });
+    fireEvent.click(screen.getByTestId("submit"));
+    await waitFor(async () => expect((await listPresets())[0].duration).toBe("today"));
   });
 });

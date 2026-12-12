@@ -118,13 +118,13 @@ describe("Search Channels", () => {
     expect(copies.map((b) => b.dataset.content)).toEqual(["uuid-1", "uuid-2"]);
   });
 
-  it("offers Open in Buzz as the first action, using the anchorless channel link", async () => {
+  it("offers Open in Buzz as the first action, linking to the channel", async () => {
     mocks.getClient.mockReturnValue(fakeClient());
     render(<Command />);
     await items();
     const actions = screen.getAllByTestId("action");
     expect(actions[0]).toHaveAttribute("data-title", "Open in Buzz");
-    expect(actions[0]).toHaveAttribute("data-target", `buzz://message?channel=uuid-1&id=${"0".repeat(64)}`);
+    expect(actions[0]).toHaveAttribute("data-target", "buzz://channel/uuid-1");
   });
 
   it("keeps the in-Raycast drill-in, renamed so it does not compete for the word open", async () => {
@@ -143,8 +143,8 @@ describe("Search Channels", () => {
     mocks.getClient.mockReturnValue(fakeClient());
     render(<Command />);
     await items();
-    // The channel link carries a sentinel message id: safe to open, but it
-    // would paste into Buzz as a link to a message that does not exist.
+    // A choice about the action list, not a limit of the link: channels offer
+    // Copy Channel ID and Open in Buzz.
     expect(screen.getAllByTestId("action").map((b) => b.dataset.title)).not.toContain("Copy Link");
   });
 

@@ -79,7 +79,7 @@ export function ChannelMessages({ client, channel }: { client: BuzzClient; chann
           <List.Item
             key={message.id}
             title={message.content || "(no content)"}
-            subtitle={message.author.slice(0, 8)}
+            subtitle={message.authorName}
             accessories={[
               ...(message.replyCount > 0
                 ? [{ text: message.replyCount === 1 ? "1 reply" : `${message.replyCount} replies` }]

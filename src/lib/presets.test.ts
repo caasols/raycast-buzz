@@ -125,6 +125,36 @@ describe("presets CRUD", () => {
   });
 });
 
+describe("presets with a duration", () => {
+  it("remembers how long a preset lasts", async () => {
+    await listPresets();
+    const created = await createPreset({ emoji: "", text: "Lunch", duration: "hour" });
+    expect(created.duration).toBe("hour");
+    expect((await listPresets()).find((p) => p.id === created.id)).toEqual(created);
+  });
+
+  it("changes it on update, and forgets it when the preset no longer clears", async () => {
+    const [first] = await listPresets();
+    await updatePreset(first.id, { emoji: "", text: "Lunch", duration: "week" });
+    expect((await listPresets())[0]).toEqual({ id: first.id, emoji: "", text: "Lunch", duration: "week" });
+    await updatePreset(first.id, { emoji: "", text: "Lunch", duration: "never" });
+    expect((await listPresets())[0]).toStrictEqual({ id: first.id, emoji: "", text: "Lunch" });
+  });
+
+  it("does not store one that never clears", async () => {
+    expect(await createPreset({ emoji: "", text: "Lunch", duration: "never" })).not.toHaveProperty("duration");
+  });
+
+  it("keeps a preset whose duration it does not know, as one that never clears", async () => {
+    await LocalStorage.setItem(SEEDED_KEY, "true");
+    await LocalStorage.setItem(
+      PRESETS_KEY,
+      JSON.stringify([{ id: "a", emoji: "", text: "Lunch", duration: "fortnight" }]),
+    );
+    expect(await listPresets()).toStrictEqual([{ id: "a", emoji: "", text: "Lunch" }]);
+  });
+});
+
 describe("presets resilience", () => {
   it("treats a corrupt value as an empty list rather than throwing", async () => {
     await LocalStorage.setItem(SEEDED_KEY, "true");
