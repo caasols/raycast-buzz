@@ -14,8 +14,6 @@ The extension talks straight to your Buzz relay, the server your workspace runs 
 
 Get it from the [Raycast Store](https://www.raycast.com/caasols/buzz), then enter your relay URL and private key under [Preferences](#preferences). To run it from source, see [Development](#development).
 
-The Store version dates from October 30, 2026. The widgets, `Browse Unread Messages`, `Search Mentions`, and statuses that clear themselves are not in it yet, and its `Open in Buzz` shows an error for channels in Buzz 1.x. To get all of this now, run the extension from source.
-
 ## Features
 
 - Four widgets for Root Search: unread messages, mentions, direct messages, and one channel you choose
